@@ -1,10 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
+import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { SqliteRepository } from "../src/db/sqlite.js";
 import { parseCapAlert } from "../src/magma/capParser.js";
 import { MagmaClient } from "../src/magma/client.js";
+import { MagmaService } from "../src/magma/service.js";
 import { decryptSecret, encryptSecret } from "../src/security/crypto.js";
 import { sanitizeHtmlSafe } from "../src/security/html.js";
 import { TrustedProxyMatcher } from "../src/security/rateLimit.js";
@@ -406,5 +408,124 @@ describe("Kontrol Keamanan Wajib (Audit 7% & Aturan MAGMA)", () => {
         { cacheKey: "v2:empty:key", ttlMs: 120_000, staleThresholdMs: 900_000 },
       ),
     ).rejects.toThrow(/tidak tersedia|gangguan/i);
+  });
+
+  it("12. INTERNAL_PROXY_SECRET mengunci akses langsung (403) dan memisahkan rate limit per IP warga", async () => {
+    const secret = "rahasia-proxy-internal-lentera-bumi-2026";
+    const ctx = await createTestApp({
+      configOverrides: {
+        internalProxySecret: secret,
+        trustedProxyIps: [], // Uji bahwa trust X-Forwarded-For berlaku saat secret cocok
+      },
+      rateLimitOverrides: { generalPerMin: 1 },
+    });
+    cleanups.push(async () => {
+      await ctx.app.close();
+      await ctx.repo.close();
+    });
+
+    // Tanpa header rahasia -> ditolak 403 (kecuali /api/kesehatan)
+    const noHeader = await ctx.app.inject({ method: "GET", url: "/api/wilayah/provinsi" });
+    expect(noHeader.statusCode).toBe(403);
+
+    const healthOk = await ctx.app.inject({ method: "GET", url: "/api/kesehatan" });
+    expect(healthOk.statusCode).toBe(200);
+
+    // Warga A (IP 198.51.100.10) dengan secret sah -> 200 lalu 429 pada request ke-2
+    const a1 = await ctx.app.inject({
+      method: "GET",
+      url: "/api/wilayah/provinsi",
+      headers: {
+        "x-internal-proxy-secret": secret,
+        "x-forwarded-for": "198.51.100.10",
+      },
+    });
+    expect(a1.statusCode).toBe(200);
+
+    const a2 = await ctx.app.inject({
+      method: "GET",
+      url: "/api/wilayah/provinsi",
+      headers: {
+        "x-internal-proxy-secret": secret,
+        "x-forwarded-for": "198.51.100.10",
+      },
+    });
+    expect(a2.statusCode).toBe(429);
+
+    // Warga B (IP 203.0.113.20) tetap lolos 200 karena jatah rate limit terpisah per IP warga!
+    const b1 = await ctx.app.inject({
+      method: "GET",
+      url: "/api/wilayah/provinsi",
+      headers: {
+        "x-internal-proxy-secret": secret,
+        "x-forwarded-for": "203.0.113.20",
+      },
+    });
+    expect(b1.statusCode).toBe(200);
+  });
+
+  it("13. Catatan FE #3 & #4: verifyImageExists mengembalikan false pada 404 & proxy mengecilkan PNG besar >250KB ke WebP <=1200px", async () => {
+    // Uji HEAD 404 -> false
+    const repo = new SqliteRepository(":memory:");
+    await repo.init();
+    cleanups.push(() => repo.close());
+    const cfg = createTestConfig({ magmaMode: "live" });
+    const client = new MagmaClient({
+      config: cfg,
+      repo,
+      logger: { info() {}, warn() {}, error() {} },
+    });
+    const svc = new MagmaService({
+      config: cfg,
+      client,
+      repo,
+      logger: { info() {}, warn() {}, error() {} },
+      headFetchImpl: async (input) => {
+        const u = String(input);
+        return new Response(null, { status: u.includes("missing") ? 404 : 200 });
+      },
+    });
+    expect(await svc.verifyImageExists("https://magma.vsi.esdm.go.id/img/missing.png")).toBe(false);
+    expect(await svc.verifyImageExists("https://magma.vsi.esdm.go.id/img/ok.png")).toBe(true);
+
+    // Uji kompresi PNG besar (> 250 KB, < 5 MB, lebar 1600 px) -> WebP lebar <= 1200 px + ETag 304
+    const rawPixels = Buffer.alloc(1600 * 800 * 3);
+    for (let i = 0; i < rawPixels.length; i++) {
+      rawPixels[i] = (i * 73 + (i >> 4)) & 0xff;
+    }
+    const bigPng = await sharp(rawPixels, { raw: { width: 1600, height: 800, channels: 3 } })
+      .png({ compressionLevel: 0 })
+      .toBuffer();
+    expect(bigPng.length).toBeGreaterThan(250 * 1024);
+    expect(bigPng.length).toBeLessThan(5 * 1024 * 1024);
+
+    const ctx = await createTestApp({
+      mediaFetchImpl: async () =>
+        new Response(new Uint8Array(bigPng), {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        }),
+    });
+    cleanups.push(async () => {
+      await ctx.app.close();
+      await ctx.repo.close();
+    });
+
+    const imgUrl = `/api/gambar?u=${encodeURIComponent("https://vsi.esdm.go.id/gempa/peta-besar.png")}`;
+    const resImg = await ctx.app.inject({ method: "GET", url: imgUrl });
+    expect(resImg.statusCode).toBe(200);
+    expect(resImg.headers["content-type"]).toBe("image/webp");
+    expect(resImg.rawPayload.length).toBeLessThan(bigPng.length);
+    const metaOut = await sharp(resImg.rawPayload).metadata();
+    expect(metaOut.width).toBeLessThanOrEqual(1200);
+
+    // Uji 304 Not Modified via ETag
+    const etag = String(resImg.headers.etag);
+    const res304 = await ctx.app.inject({
+      method: "GET",
+      url: imgUrl,
+      headers: { "if-none-match": etag },
+    });
+    expect(res304.statusCode).toBe(304);
   });
 });

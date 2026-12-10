@@ -17,7 +17,7 @@
 | Komponen | Versi | Sumber | Lisensi | Peran |
 | :--- | :--- | :--- | :--- | :--- |
 | Node.js (incl. `node:sqlite`) | `>= 22.13.0` (Docker: `24-alpine`, uji lokal: `26.13.1`) | https://nodejs.org | MIT | Runtime JavaScript & fallback SQLite bawaan tanpa addon C++ |
-| PostgreSQL | `16-alpine` (self-host) / PostgreSQL Cloud | https://www.postgresql.org | PostgreSQL License | Penyimpanan cache, token terenkripsi, langganan push, & worker state |
+| PostgreSQL | `17.12` (Supabase Cloud Singapura, murni protokol Postgres via `pg`) / `16-alpine` (Docker self-host) | https://www.postgresql.org | PostgreSQL License | Penyimpanan cache, token terenkripsi, langganan push, & worker state |
 | Caddy (templat reverse proxy) | `2.x` | https://caddyserver.com | Apache-2.0 | Terminasi HTTPS & penimpaan header `X-Forwarded-For` |
 
 ---
@@ -32,6 +32,7 @@
 | `pg` | `8.23.1` | https://github.com/brianc/node-postgres | MIT | Driver PostgreSQL murni (kompatibel Supabase Supavisor TLS & Postgres self-host) |
 | `web-push` | `3.6.7` | https://github.com/web-push-libs/web-push | MPL-2.0 *(tidak dimodifikasi)* | Pengiriman Web Push VAPID standar browser |
 | `sanitize-html` | `2.18.2` | https://github.com/apostrophecms/sanitize-html | MIT | Sanitasi HTML berbasis AST dengan daftar putih ketat (`p, br, ol, ul, li, strong, em`) |
+| `sharp` | `0.35.6` | https://sharp.pixelplumbing.com/ | Apache-2.0 | Kompresi & resize gambar raster besar (`> 250 KB`, mis. peta gempa) ke WebP maks. lebar `1200 px` di proxy `/api/gambar` |
 | `fast-xml-parser` | `5.12.1` | https://github.com/NaturalIntelligence/fast-xml-parser | MIT | Parser XML CAP v1.2 & Atom feed dengan `processEntities: false` (anti-XXE) |
 
 ---

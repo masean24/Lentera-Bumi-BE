@@ -3,6 +3,7 @@ import {
   convertUtcToLocalWaktu,
   deriveVarPeriode,
   extractDeterministicKerentanan,
+  formatRekomendasiHtml,
   mergeVolcanoListAndStatusDate,
   normalizeDateOnly,
   normalizeLocalDateTime,
@@ -26,15 +27,38 @@ describe("Normalisasi 15 Quirk MAGMA API v2", () => {
     expect(pagC).toEqual({ items: ["x"], page: 2, totalPages: 3, total: 25 });
   });
 
-  it("Quirk #5: mengekstrak kerentanan secara deterministik dan mengembalikan null jika tidak tertulis", () => {
+  it("Quirk #5 & Kontrak v0.2.3: mengekstrak hanya tingkat kerentanan singkat dan menolak kutipan morfologi", () => {
     expect(
       extractDeterministicKerentanan(
         "<p>Longsor terjadi. Lokasi berada pada Zona Kerentanan Gerakan Tanah Menengah-Tinggi.</p>",
       ),
-    ).toContain("Zona Kerentanan Gerakan Tanah Menengah-Tinggi");
+    ).toBe("Menengah hingga Tinggi");
+    expect(extractDeterministicKerentanan("Tinggi")).toBe("Tinggi");
+    expect(extractDeterministicKerentanan("Zona kerentanan gerakan tanah rendah")).toBe("Rendah");
     expect(
-      extractDeterministicKerentanan("<p>Hujan deras memicu tebing retak di pinggir jalan.</p>"),
+      extractDeterministicKerentanan(
+        "Kondisi Daerah Calon Relokasi: Morfologi Wilayah calon relokasi/hunian tetap di Desa Batahan III secara umum merupakan dataran rendah.",
+      ),
     ).toBeNull();
+    expect(
+      extractDeterministicKerentanan(
+        "a. Morfologi Secara geomorfologi, Kawasan Koto Baru terletak pada zona dataran graben.",
+      ),
+    ).toBeNull();
+  });
+
+  it("Catatan FE #2: mengubah rekomendasi teks polos bernomor MAGMA menjadi <ol><li> tersanitasi", () => {
+    const semeruRaw =
+      "Rekomendasi\n1. Tidak melakukan aktivitas di Besuk Kobokan sejauh 13 km.\n2. Tidak beraktivitas dalam radius 5 km.\n3. Mewaspadai potensi lahar.";
+    const semeruHtml = formatRekomendasiHtml(semeruRaw);
+    expect(semeruHtml).toBe(
+      "<ol><li>Tidak melakukan aktivitas di Besuk Kobokan sejauh 13 km.</li><li>Tidak beraktivitas dalam radius 5 km.</li><li>Mewaspadai potensi lahar.</li></ol>",
+    );
+
+    const inlineRaw =
+      "1. Potensi bahaya guguran lava 5 km. 2. Data pemantauan menunjukkan suplai magma. 3. Masyarakat agar waspada.";
+    const inlineHtml = formatRekomendasiHtml(inlineRaw);
+    expect(inlineHtml).toContain("<ol><li>Potensi bahaya guguran lava 5 km.</li><li>Data pemantauan menunjukkan suplai magma.</li><li>Masyarakat agar waspada.</li></ol>");
   });
 
   it("Quirk #6 & #7: menormalkan jam bertanda hubung (12-21-00) dan tanggal d-m-Y (07-12-2026)", () => {

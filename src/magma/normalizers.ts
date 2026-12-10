@@ -575,6 +575,95 @@ export function mergeVolcanoListAndStatusDate(
   return merged;
 }
 
+function escapeHtmlText(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/**
+ * Mengonversi rekomendasi gunung api dari MAGMA (yang sering berupa teks polos bernomor
+ * "1. ... 2. ... 3. ..." atau "Rekomendasi\n1. ...") menjadi HTML <ol><li> tersanitasi
+ * tanpa mengubah kata-kata resmi PVMBG (HANDOFF-BACKEND §3 & KONTRAK v0.2.3).
+ */
+export function formatRekomendasiHtml(rawRek: unknown): string {
+  if (Array.isArray(rawRek)) {
+    const items = rawRek
+      .map((item) => stripHtmlToText(String(item)))
+      .filter(Boolean);
+    if (items.length === 0) return "";
+    return sanitizeHtmlSafe(
+      `<ol>${items.map((i) => `<li>${escapeHtmlText(i)}</li>`).join("")}</ol>`,
+    );
+  }
+
+  if (typeof rawRek !== "string") return "";
+  const trimmed = rawRek.trim();
+  if (!trimmed) return "";
+
+  // Jika sumber sudah memakai daftar HTML <ol>/<ul>/<li>, langsung sanitasi ketat
+  if (/<(?:ol|ul|li)\b/i.test(trimmed)) {
+    return sanitizeHtmlSafe(trimmed);
+  }
+
+  // Normalkan teks polos (atau HTML sederhana tanpa daftar) agar nomor 1. 2. 3. terdeteksi
+  const plain = /<[a-z][\s\S]*>/i.test(trimmed)
+    ? stripHtmlToText(trimmed)
+    : trimmed.replace(/\r\n?/g, "\n");
+
+  // Temukan posisi awal butir bernomor berurutan 1., 2., 3., ...
+  const markerRegex = /(?:^|\n|\s)(\d{1,2})\.\s+(?=\S)/g;
+  const markers: Array<{ num: number; matchStart: number; contentStart: number }> = [];
+  let expected = 1;
+  let m: RegExpExecArray | null;
+
+  while ((m = markerRegex.exec(plain)) !== null) {
+    const num = Number(m[1]);
+    if (num === expected) {
+      const numStr = `${m[1]}.`;
+      const idxInMatch = m[0].indexOf(numStr);
+      const matchStart = m.index + idxInMatch;
+      const contentStart = m.index + m[0].length;
+      markers.push({ num, matchStart, contentStart });
+      expected += 1;
+    }
+  }
+
+  if (markers.length >= 1) {
+    const rawIntro = plain.slice(0, markers[0]!.matchStart).trim();
+    const introClean = rawIntro.replace(/^rekomendasi\s*:?\s*$/i, "").trim();
+
+    const listItems: string[] = [];
+    for (let i = 0; i < markers.length; i++) {
+      const start = markers[i]!.contentStart;
+      const end = i + 1 < markers.length ? markers[i + 1]!.matchStart : plain.length;
+      const itemText = plain
+        .slice(start, end)
+        .replace(/\s*\n+\s*/g, " ")
+        .trim();
+      if (itemText) {
+        listItems.push(`<li>${escapeHtmlText(itemText)}</li>`);
+      }
+    }
+
+    if (listItems.length > 0) {
+      const introHtml = introClean ? `<p>${escapeHtmlText(introClean)}</p>` : "";
+      return sanitizeHtmlSafe(`${introHtml}<ol>${listItems.join("")}</ol>`);
+    }
+  }
+
+  // Fallback untuk teks tanpa penomoran
+  const paragraphs = plain
+    .split(/\n{2,}/)
+    .map((p) => p.replace(/\s*\n\s*/g, " ").trim())
+    .filter(Boolean);
+  if (paragraphs.length === 0) return "";
+  return sanitizeHtmlSafe(
+    paragraphs.map((p) => `<p>${escapeHtmlText(p)}</p>`).join(""),
+  );
+}
+
 export function normalizeVarItem(
   rawVar: Record<string, unknown> | null | undefined,
   zona: ZonaWaktu,
@@ -623,16 +712,6 @@ export function normalizeVarItem(
       ? [rawGempaDesk.trim()]
       : [];
 
-  let rawRek = "";
-  if (typeof lap.rekomendasi === "string") {
-    rawRek = lap.rekomendasi;
-  } else if (Array.isArray(lap.rekomendasi)) {
-    const items = lap.rekomendasi
-      .map((item) => stripHtmlToText(String(item)))
-      .filter(Boolean);
-    rawRek = items.length > 0 ? `<ol>${items.map((i) => `<li>${i}</li>`).join("")}</ol>` : "";
-  }
-
   return {
     nomor,
     tanggal,
@@ -640,7 +719,7 @@ export function normalizeVarItem(
     visual: stripHtmlToText(visualDesk),
     klimatologi: stripHtmlToText(klimatologi),
     gempa,
-    rekomendasiHtml: sanitizeHtmlSafe(rawRek),
+    rekomendasiHtml: formatRekomendasiHtml(lap.rekomendasi),
     foto: toProxyImageUrl(visualObj.foto, allowedImageHosts),
   };
 }
@@ -846,25 +925,63 @@ export function normalizeGempa(
   };
 }
 
+const LEVEL_TOKEN_PATTERN =
+  "(?:sangat\\s+rendah|rendah|menengah|tinggi)";
+const LEVEL_RANGE_PATTERN =
+  `(${LEVEL_TOKEN_PATTERN}(?:\\s*(?:[-–—]|hingga|sampai(?:\\s+dengan)?|s\\.?\\/?d\\.?|\\/)\\s*${LEVEL_TOKEN_PATTERN})?)`;
+
+const DIRECT_KERENTANAN_RE = new RegExp(
+  `^(?:zona\\s+kerentanan\\s+gerakan\\s+tanah\\s+)?${LEVEL_RANGE_PATTERN}$`,
+  "i",
+);
+
+const EMBEDDED_KERENTANAN_RE = new RegExp(
+  `(?:zona|tingkat)\\s+kerentanan\\s+gerakan\\s+tanah(?:[^.\\n]{0,45}?)\\b${LEVEL_RANGE_PATTERN}\\b`,
+  "i",
+);
+
+function formatKerentananLevelPhrase(rawPhrase: string): string {
+  const normalizedSep = rawPhrase
+    .trim()
+    .replace(/\s*(?:[-–—]|sampai(?:\s+dengan)?|s\.?\/?d\.?|\/)\s*/gi, " hingga ")
+    .replace(/\s+/g, " ");
+
+  return normalizedSep
+    .split(" ")
+    .map((word) => {
+      const lower = word.toLowerCase();
+      if (lower === "hingga") return "hingga";
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(" ");
+}
+
 /**
- * Quirk #5: ground-movement/:id punya tingkat_kerentanan: [] dan peta: null.
- * Ekstrak kalimat kerentanan secara deterministik dari teks deskripsi; return null bila tidak tertulis.
+ * Quirk #5 & KONTRAK-API v0.2.3 §3.3:
+ * Mengembalikan HANYA tingkat kerentanan singkat yang eksplisit tertulis di sumber
+ * (mis. "Rendah", "Menengah", "Tinggi", "Menengah hingga Tinggi").
+ * Kutipan panjang kondisi daerah / morfologi / geologi dikembalikan sebagai null; tidak pernah menebak.
  */
-export function extractDeterministicKerentanan(htmlOrText: string): string | null {
-  const text = stripHtmlToText(htmlOrText);
+export function extractDeterministicKerentanan(htmlOrText: string | null | undefined): string | null {
+  if (!htmlOrText || typeof htmlOrText !== "string") return null;
+  const text = stripHtmlToText(htmlOrText).replace(/\s+/g, " ").trim();
   if (!text) return null;
 
-  // Cari kalimat yang secara eksplisit menyebut zona/tingkat kerentanan gerakan tanah
-  const sentences = text.split(/(?<=[.!?])\s+|\n+/);
-  for (const sentence of sentences) {
-    const clean = sentence.trim();
-    if (
-      /kerentanan\s+gerakan\s+tanah/i.test(clean) &&
-      /(sangat\s+rendah|rendah|menengah|tinggi)/i.test(clean)
-    ) {
-      return clean.length > 260 ? `${clean.slice(0, 257)}…` : clean;
+  // 1. Jika string sudah berupa label singkat resmi (mis. "Menengah hingga Tinggi" atau "Zona kerentanan gerakan tanah tinggi")
+  if (text.length <= 80) {
+    const direct = text.match(DIRECT_KERENTANAN_RE);
+    if (direct?.[1]) {
+      return formatKerentananLevelPhrase(direct[1]);
     }
   }
+
+  // 2. Jika berada di dalam laporan HTML/teks yang secara eksplisit menyebut "Zona/Tingkat Kerentanan Gerakan Tanah <tingkat>"
+  const embedded = text.match(EMBEDDED_KERENTANAN_RE);
+  if (embedded?.[1]) {
+    return formatKerentananLevelPhrase(embedded[1]);
+  }
+
+  // 3. Jika hanya berisi kutipan morfologi/geologi tanpa pernyataan tingkat kerentanan -> null
   return null;
 }
 
@@ -886,7 +1003,10 @@ export function normalizeGerakanTanahListItem(
   const lokal = normalizeLocalDateTime(raw.local_datetime);
   const iso = normalizeIsoTimestamp(raw.iso_datetime ?? lokal, zona);
   const deskripsi = stripHtmlToText(String(raw.deskripsi ?? ""));
-  const rawKer = raw.kerentanan ? stripHtmlToText(String(raw.kerentanan)) : "";
+  const rawKerText = typeof raw.kerentanan === "string" ? raw.kerentanan : null;
+  const kerentanan =
+    extractDeterministicKerentanan(rawKerText) ??
+    extractDeterministicKerentanan(deskripsi);
   const rawRek = raw.rekomendasi ? stripHtmlToText(String(raw.rekomendasi)) : "";
 
   return {
@@ -900,7 +1020,7 @@ export function normalizeGerakanTanahListItem(
     kecamatan: String(raw.kecamatan ?? "").trim(),
     kelurahan: String(raw.kelurahan ?? "").trim(),
     deskripsi,
-    kerentanan: rawKer || extractDeterministicKerentanan(deskripsi),
+    kerentanan,
     rekomendasi: rawRek || null,
     foto: toProxyImageUrl(raw.thumbnail ?? raw.foto_kejadian, allowedImageHosts),
   };
@@ -929,9 +1049,16 @@ export function normalizeGerakanTanahDetail(
 
   let kerentanan: string | null = null;
   if (Array.isArray(lap.tingkat_kerentanan) && lap.tingkat_kerentanan.length > 0) {
-    kerentanan = lap.tingkat_kerentanan.map((x) => stripHtmlToText(String(x))).join(", ");
-  } else {
-    kerentanan = extractDeterministicKerentanan(rawDeskHtml) ?? listMeta?.kerentanan ?? null;
+    const joined = lap.tingkat_kerentanan
+      .map((x) => extractDeterministicKerentanan(String(x)))
+      .filter((x): x is string => Boolean(x));
+    kerentanan = joined.length > 0 ? Array.from(new Set(joined)).join(", ") : null;
+  }
+  if (!kerentanan) {
+    kerentanan =
+      extractDeterministicKerentanan(rawDeskHtml) ??
+      extractDeterministicKerentanan(listMeta?.kerentanan) ??
+      null;
   }
 
   let rekomendasi: string | null = null;

@@ -1,10 +1,14 @@
 import type { FastifyInstance } from "fastify";
+import sharp from "sharp";
 import type { AppConfig } from "../config.js";
 import type { FetchLike } from "../magma/client.js";
+import { sha256Hex } from "../security/crypto.js";
 import { type DnsLookupFn, validateMagmaImageUrl } from "../security/ssrf.js";
 import { AppError } from "../types.js";
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+const OPTIMIZE_THRESHOLD_BYTES = 250 * 1024; // Optimasi gambar > 250 KB (mis. peta gempa 2,5 MB PNG)
+const MAX_OPTIMIZED_WIDTH = 1200;
 const IMAGE_FETCH_TIMEOUT_MS = 5_000; // 5 detik
 const MAX_CACHE_TOTAL_BYTES = 50 * 1024 * 1024; // 50 MB LRU memori
 const MAX_CACHE_ITEMS = 150;
@@ -19,6 +23,7 @@ const ALLOWED_IMAGE_MIMES = new Set([
 interface CachedImage {
   body: Buffer;
   contentType: string;
+  etag: string;
   expiresAt: number;
   maxAgeSeconds: number;
 }
@@ -130,8 +135,17 @@ export function registerMediaRoutes(
     const normalizedUrl = validation.url.toString();
     const cached = cache.get(normalizedUrl);
     if (cached && cached.expiresAt > Date.now()) {
+      const ifNoneMatch = req.headers["if-none-match"];
+      if (ifNoneMatch && ifNoneMatch === cached.etag) {
+        return reply
+          .header("ETag", cached.etag)
+          .header("Cache-Control", `public, max-age=${cached.maxAgeSeconds}`)
+          .status(304)
+          .send();
+      }
       return reply
         .header("Content-Type", cached.contentType)
+        .header("ETag", cached.etag)
         .header("X-Content-Type-Options", "nosniff")
         .header("Content-Security-Policy", "default-src 'none'")
         .header("Cross-Origin-Resource-Policy", "same-origin")
@@ -229,7 +243,7 @@ export function registerMediaRoutes(
       received = buf.byteLength;
     }
 
-    const body = Buffer.concat(chunks);
+    let body: Buffer = Buffer.concat(chunks);
     if (!verifyImageMagicBytes(body, rawMime)) {
       throw new AppError(
         400,
@@ -238,19 +252,40 @@ export function registerMediaRoutes(
       );
     }
 
-    // TTL 3 menit untuk helicorder/visual (KONTRAK §5), 10 menit untuk foto lain
+    // Catatan FE #4: kecilkan gambar raster besar (> 250 KB, mis. peta gempa 2,5 MB PNG) ke WebP <= 1200px
+    let servedMime = rawMime;
+    if (rawMime !== "image/gif" && body.length > OPTIMIZE_THRESHOLD_BYTES) {
+      try {
+        const optimized = await sharp(body, { limitInputPixels: 40_000_000 })
+          .rotate()
+          .resize({ width: MAX_OPTIMIZED_WIDTH, withoutEnlargement: true })
+          .webp({ quality: 80 })
+          .toBuffer();
+        if (optimized.length > 0 && optimized.length < body.length) {
+          body = optimized;
+          servedMime = "image/webp";
+        }
+      } catch {
+        // Fallback aman ke gambar asli terverifikasi bila kompresi gagal
+      }
+    }
+
+    // TTL 3 menit untuk helicorder/data-feed/visual (KONTRAK §5), 10 menit untuk foto lain
     const maxAgeSeconds = isShortTtlMediaUrl(validation.url) ? 180 : 600;
+    const etag = `"${sha256Hex(body.toString("base64")).slice(0, 16)}"`;
     evictIfNeeded(body.length);
     cache.set(normalizedUrl, {
       body,
-      contentType: rawMime,
+      contentType: servedMime,
+      etag,
       expiresAt: Date.now() + maxAgeSeconds * 1000,
       maxAgeSeconds,
     });
     totalCachedBytes += body.length;
 
     return reply
-      .header("Content-Type", rawMime)
+      .header("Content-Type", servedMime)
+      .header("ETag", etag)
       .header("X-Content-Type-Options", "nosniff")
       .header("Content-Security-Policy", "default-src 'none'")
       .header("Cross-Origin-Resource-Policy", "same-origin")

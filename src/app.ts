@@ -136,7 +136,10 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
       return;
     }
 
-    // Opsional header rahasia internal jika INTERNAL_PROXY_SECRET dikonfigurasi
+    // Opsional header rahasia internal jika INTERNAL_PROXY_SECRET dikonfigurasi:
+    // 1) Mengunci backend dari akses publik langsung (403)
+    // 2) Memvalidasi secara kriptografis bahwa X-Forwarded-For berasal dari server Frontend sah
+    let proxySecretVerified = false;
     if (config.internalProxySecret) {
       const provided = String(req.headers["x-internal-proxy-secret"] ?? "");
       if (!provided || !timingSafeEqualStr(provided, config.internalProxySecret)) {
@@ -148,11 +151,13 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
         };
         return reply.status(403).send(body);
       }
+      proxySecretVerified = true;
     }
 
     const clientIp = proxyMatcher.resolveClientIp(
       req.socket.remoteAddress,
       req.headers["x-forwarded-for"],
+      proxySecretVerified,
     );
     const policy = getBucketPolicy(pathname, options.rateLimitOverrides);
     const check = rateLimiter.check(policy.bucket, clientIp, policy.limit, policy.windowMs);

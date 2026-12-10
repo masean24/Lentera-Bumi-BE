@@ -1,15 +1,15 @@
 # Kontrak API internal — Lentera Bumi
 
 > Kesepakatan antara **frontend** (halaman dan komponen) dan **backend** (proxy MAGMA, cache, push) di dua repo terpisah.
-> Versi 0.2, 10 Desember 2026. Perubahan kontrak harus disepakati kedua pihak, lalu dicatat di Riwayat di akhir dokumen.
-> Rujukan: `docs/PRD.md` (R1–R13), MAGMA Open API v2.
+> Versi 0.2.3, 10 Desember 2026. Perubahan kontrak harus disepakati kedua pihak, lalu dicatat di Riwayat di akhir dokumen.
+> Rujukan: dokumen kebutuhan produk internal (R1–R13), MAGMA Open API v2.
 
 ## 1. Repo, alur, dan kepemilikan
 
 | Repo | Pemilik | Isi |
 | --- | --- | --- |
 | `lentera-bumi` | Frontend | Next.js: halaman, komponen, PWA, push sisi klien, `src/kontrak` (skema Zod), `mocks/` |
-| Backend (repo terpisah) | Backend | Semua endpoint `/api/*` di dokumen ini, klien MAGMA, PostgreSQL lokal, tugas terjadwal, pengiriman web-push |
+| Backend (repo terpisah) | Backend | Semua endpoint `/api/*` di dokumen ini, klien MAGMA, PostgreSQL (Supabase), tugas terjadwal, pengiriman web-push |
 
 Alur permintaan:
 
@@ -22,7 +22,8 @@ Aturan:
 - Path endpoint di backend sama persis dengan dokumen ini, termasuk awalan `/api`.
 - **Kontrak:** sumber kebenaran adalah dokumen ini dan skema Zod di `src/kontrak` repo frontend. Versi yang bisa dipakai bahasa apa pun ada di `docs/kontrak/*.schema.json` (JSON Schema 2020-12, dibuat dengan `npm run kontrak:ekspor`). Backend memvalidasi respons terhadap skema itu, misalnya di tes. Setiap perubahan: ubah dokumen dan skema, ekspor ulang, catat di Riwayat, kabari backend.
 - **IP warga:** karena lewat proxy, backend melihat IP server frontend. Untuk rate limit per IP, backend membaca `X-Forwarded-For` dan hanya memercayainya bila permintaan datang dari server frontend. Next.js meneruskan header ini apa adanya tetapi tidak mengisinya sendiri (sudah diuji 10 Des 2026). Karena itu, di depan frontend harus ada reverse proxy HTTPS (mis. Caddy atau nginx) yang **menimpa** `X-Forwarded-For` dengan IP asli warga. Tanpa itu, warga bisa memalsukan header ini untuk menghindari rate limit.
-- **Rahasia:** App ID dan Secret Key MAGMA, kunci privat VAPID, dan kredensial PostgreSQL hanya ada di backend. Frontend mengambil kunci publik VAPID lewat `GET /api/push/kunci-publik`.
+- **Rahasia:** App ID dan Secret Key MAGMA, kunci privat VAPID, dan kredensial basis data (connection string, kunci `anon` dan `service_role` Supabase) hanya ada di backend. Frontend mengambil kunci publik VAPID lewat `GET /api/push/kunci-publik`.
+- **Basis data:** PostgreSQL di Supabase Cloud (region Singapura), dipakai **hanya sebagai PostgreSQL**. Backend terhubung lewat connection string dengan driver Postgres standar, bukan `supabase-js`. Auth, Realtime, Storage, Edge Functions, dan Data API (PostgREST) tidak dipakai. Aplikasi harus tetap jalan di Supabase self-host atau PostgreSQL biasa (Ketentuan Teknis angka 10). Frontend tidak pernah terhubung ke basis data.
 - **Header keamanan:** header halaman (CSP, Permissions-Policy, dll.) diurus frontend. Header respons API diurus backend.
 - **Mode tiruan:** `NEXT_PUBLIC_API_TIRUAN=1` membuat `src/klien/` membaca `mocks/` tanpa memanggil backend. Dimatikan saat demo.
 
@@ -201,11 +202,13 @@ type TanggapanGerakanTanah = {
   titik: Titik;
   provinsi: string; kabupaten: string; kecamatan: string; kelurahan: string;
   deskripsi: string;            // ≤ 300 karakter + "…" dari sumber
-  kerentanan: string | null;
+  kerentanan: string | null;    // tingkat singkat dari sumber, mis. "Menengah hingga Tinggi"; null bila tidak disebut
   rekomendasi: string | null;   // null → frontend menulis "Kajian lapangan berjalan"
   foto: string | null;
 };
 ```
+
+`kerentanan` hanya berisi tingkat kerentanan yang disalin dari sumber: `"Rendah"`, `"Menengah"`, `"Tinggi"`, `"Menengah hingga Tinggi"`, atau bentuk panjang seperti `"Zona kerentanan gerakan tanah tinggi"`. Bila sumber tidak menyebut tingkatnya, kirim `null`; jangan menebak dari teks laporan. Kutipan kondisi daerah, morfologi, atau geologi tidak boleh masuk ke field ini. Frontend menampilkan teks lain sebagai "Belum dinilai".
 
 ### 3.4 Wilayah
 
@@ -344,3 +347,5 @@ Service worker juga menilai kesegaran di sisi klien saat offline, memakai `meta.
 | 0.1 | 10 Des 2026 | Draf pertama |
 | 0.2 | 10 Des 2026 | Backend dipindah ke repo terpisah dengan PostgreSQL lokal. Frontend meneruskan `/api/*` lewat Next.js rewrites. Ekspor JSON Schema untuk backend. |
 | 0.2.1 | 10 Des 2026 | Hasil diskusi dengan backend: `?dekat=` dihapus (jarak dihitung di klien), cache helicorder maks. 3 menit. JSON Schema tidak berubah. |
+| 0.2.2 | 10 Des 2026 | Basis data memakai PostgreSQL di Supabase, hanya sebagai PostgreSQL. Endpoint dan JSON Schema tidak berubah. |
+| 0.2.3 | 10 Des 2026 | Hasil uji dengan data asli: `kerentanan` gerakan tanah ditegaskan berisi tingkat singkat dari sumber atau `null`, bukan kutipan laporan. Bentuk field dan JSON Schema tidak berubah. |

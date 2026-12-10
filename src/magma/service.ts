@@ -1,5 +1,6 @@
 import type { AppConfig } from "../config.js";
 import type { StorageRepository } from "../db/repository.js";
+import { isAllowedMagmaImageHostSync } from "../security/ssrf.js";
 import {
   AppError,
   type GunungApiDetail,
@@ -10,7 +11,7 @@ import {
   type Titik,
   type Wilayah,
 } from "../types.js";
-import type { MagmaClient, MagmaLogger } from "./client.js";
+import type { FetchLike, MagmaClient, MagmaLogger } from "./client.js";
 import {
   type GroundMovementListMeta,
   type VolcanoMasterEntry,
@@ -44,22 +45,65 @@ export class MagmaService {
   private readonly client: MagmaClient;
   private readonly repo: StorageRepository;
   private readonly logger: MagmaLogger;
+  private readonly headFetchImpl: FetchLike;
 
-  // Indeks terbalik wilayah & metadata gerakan tanah di memori (diperkaya dari cache DB)
+  // Indeks terbalik wilayah, metadata gerakan tanah, & cache eksistensi foto (10 menit)
   private readonly districtIndex = new Map<string, ResolvedDistrict>();
   private readonly cityNameToId = new Map<string, string>();
   private readonly gmMetaMap = new Map<string, GroundMovementListMeta>();
+  private readonly imageExistsCache = new Map<string, { exists: boolean; expiresAt: number }>();
 
   constructor(params: {
     config: AppConfig;
     client: MagmaClient;
     repo: StorageRepository;
     logger: MagmaLogger;
+    headFetchImpl?: FetchLike;
   }) {
     this.config = params.config;
     this.client = params.client;
     this.repo = params.repo;
     this.logger = params.logger;
+    this.headFetchImpl = params.headFetchImpl ?? globalThis.fetch.bind(globalThis);
+  }
+
+  /**
+   * Mengecek apakah URL gambar resmi MAGMA benar-benar ada (tidak 404/410) dengan HEAD ter-cache 10 menit
+   * tanpa Bearer token agar FE tidak menerima tautan foto 404 (Catatan FE #3).
+   */
+  public async verifyImageExists(rawUrl: string | null | undefined): Promise<boolean> {
+    if (!rawUrl || typeof rawUrl !== "string") return false;
+    const trimmed = rawUrl.trim();
+    if (!isAllowedMagmaImageHostSync(trimmed, this.config.magmaImageHosts)) {
+      return false;
+    }
+    if (this.config.magmaMode === "mock") {
+      return true;
+    }
+
+    const now = Date.now();
+    const cached = this.imageExistsCache.get(trimmed);
+    if (cached && cached.expiresAt > now) {
+      return cached.exists;
+    }
+
+    try {
+      const res = await this.headFetchImpl(trimmed, {
+        method: "HEAD",
+        redirect: "error",
+        signal: AbortSignal.timeout(2_500),
+      });
+      const exists = res.status !== 404 && res.status !== 410;
+      if (this.imageExistsCache.size >= 500) {
+        const oldest = this.imageExistsCache.keys().next().value;
+        if (oldest) this.imageExistsCache.delete(oldest);
+      }
+      this.imageExistsCache.set(trimmed, { exists, expiresAt: now + 10 * MINUTE });
+      return exists;
+    } catch {
+      // Pada gangguan jaringan sementara, jangan falsely menyembunyikan foto
+      return true;
+    }
   }
 
   public get clientInstance(): MagmaClient {
@@ -314,6 +358,16 @@ export class MagmaService {
       includeKameraInDetail: this.config.includeKameraInDetail,
       allowedImageHosts: this.config.magmaImageHosts,
     });
+
+    // Catatan FE #3: verifikasi foto pengamatan tidak 404 di sumber MAGMA (cache HEAD 10 menit)
+    if (detail.laporanTerakhir.foto) {
+      const lapObj = (varRes?.rawVar?.laporan_terakhir ?? varRes?.rawVar ?? {}) as Record<string, unknown>;
+      const visObj = (lapObj.visual ?? {}) as Record<string, unknown>;
+      const rawPhoto = typeof visObj.foto === "string" ? visObj.foto : null;
+      if (rawPhoto && !(await this.verifyImageExists(rawPhoto))) {
+        detail.laporanTerakhir.foto = null;
+      }
+    }
 
     const shareObj = (varRes?.rawVar?.share ?? null) as Record<string, unknown> | null;
     const tautan =

@@ -97,14 +97,16 @@ export class TrustedProxyMatcher {
   }
 
   /**
-   * Mengekstrak IP klien nyata: hanya percaya X-Forwarded-For jika socket berasal dari TRUSTED_PROXY_IPS.
+   * Mengekstrak IP klien nyata: hanya percaya X-Forwarded-For jika socket berasal dari TRUSTED_PROXY_IPS
+   * ATAU jika request terautentikasi dengan X-Internal-Proxy-Secret dari server Frontend (trustProxyOverride = true).
    */
   public resolveClientIp(
     remoteAddress: string | undefined,
     xForwardedFor: string | string[] | undefined,
+    trustProxyOverride = false,
   ): string {
     const directIp = normalizeIp(remoteAddress) || "unknown";
-    if (!this.isTrusted(remoteAddress)) {
+    if (!trustProxyOverride && !this.isTrusted(remoteAddress)) {
       return directIp;
     }
 

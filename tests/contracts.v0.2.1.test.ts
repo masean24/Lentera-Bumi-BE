@@ -140,10 +140,10 @@ describe("Kontrak v0.2.1 — Validasi 100% seluruh 18 JSON Schema (Ajv2020)", ()
     expect(resGtId.statusCode).toBe(200);
     const bodyGtId = resGtId.json();
     check("GET.gerakan-tanah.id.schema.json", bodyGtId);
-    // Quirk #4, #5, #6 terverifikasi
+    // Quirk #4, #5, #6 & Kontrak v0.2.3 terverifikasi
     expect(bodyGtId.data.waktu.lokal).toBe("2026-12-08 16:30:00");
     expect(bodyGtId.data.kabupaten).toBe("Sleman");
-    expect(bodyGtId.data.kerentanan).toContain("Kerentanan Gerakan Tanah");
+    expect(bodyGtId.data.kerentanan).toBe("Menengah hingga Tinggi");
 
     // 8. GET.push.kunci-publik.schema.json
     const resPubKey = await ctx.app.inject({ method: "GET", url: "/api/push/kunci-publik" });
