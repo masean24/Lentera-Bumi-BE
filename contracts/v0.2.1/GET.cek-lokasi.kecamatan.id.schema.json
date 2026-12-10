@@ -1,0 +1,302 @@
+{
+  "title": "GET.cek-lokasi.kecamatan.id",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "data": {
+      "type": "object",
+      "properties": {
+        "jenis": {
+          "type": "string",
+          "const": "wilayah"
+        },
+        "kecamatan": {
+          "type": "string"
+        },
+        "kabupaten": {
+          "type": "string"
+        },
+        "provinsi": {
+          "type": "string"
+        },
+        "gunungApi": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kode": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "nama": {
+                "type": "string"
+              },
+              "kabupaten": {
+                "type": "string"
+              },
+              "provinsi": {
+                "type": "string"
+              },
+              "titik": {
+                "type": "object",
+                "properties": {
+                  "lat": {
+                    "type": "number",
+                    "minimum": -11.5,
+                    "maximum": 6.5
+                  },
+                  "lng": {
+                    "type": "number",
+                    "minimum": 94.5,
+                    "maximum": 141.5
+                  }
+                },
+                "required": [
+                  "lat",
+                  "lng"
+                ],
+                "additionalProperties": false
+              },
+              "elevasi": {
+                "type": "number"
+              },
+              "level": {
+                "type": "object",
+                "properties": {
+                  "angka": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "const": 1
+                      },
+                      {
+                        "type": "number",
+                        "const": 2
+                      },
+                      {
+                        "type": "number",
+                        "const": 3
+                      },
+                      {
+                        "type": "number",
+                        "const": 4
+                      }
+                    ]
+                  },
+                  "label": {
+                    "type": "string",
+                    "enum": [
+                      "Normal",
+                      "Waspada",
+                      "Siaga",
+                      "Awas"
+                    ]
+                  },
+                  "teks": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "angka",
+                  "label",
+                  "teks"
+                ],
+                "additionalProperties": false
+              },
+              "berlakuSejak": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "adaVona": {
+                "type": "boolean"
+              },
+              "jarakKm": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "kode",
+              "nama",
+              "kabupaten",
+              "provinsi",
+              "titik",
+              "elevasi",
+              "level",
+              "berlakuSejak",
+              "adaVona"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "gerakanTanahTerbaru": {
+          "maxItems": 5,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "judul": {
+                "type": "string"
+              },
+              "waktu": {
+                "type": "object",
+                "properties": {
+                  "lokal": {
+                    "type": "string"
+                  },
+                  "zona": {
+                    "type": "string",
+                    "enum": [
+                      "WIB",
+                      "WITA",
+                      "WIT"
+                    ]
+                  },
+                  "iso": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "lokal",
+                  "zona",
+                  "iso"
+                ],
+                "additionalProperties": false
+              },
+              "diperbarui": {
+                "type": "string"
+              },
+              "titik": {
+                "type": "object",
+                "properties": {
+                  "lat": {
+                    "type": "number",
+                    "minimum": -11.5,
+                    "maximum": 6.5
+                  },
+                  "lng": {
+                    "type": "number",
+                    "minimum": 94.5,
+                    "maximum": 141.5
+                  }
+                },
+                "required": [
+                  "lat",
+                  "lng"
+                ],
+                "additionalProperties": false
+              },
+              "provinsi": {
+                "type": "string"
+              },
+              "kabupaten": {
+                "type": "string"
+              },
+              "kecamatan": {
+                "type": "string"
+              },
+              "kelurahan": {
+                "type": "string"
+              },
+              "deskripsi": {
+                "type": "string"
+              },
+              "kerentanan": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rekomendasi": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "foto": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "judul",
+              "waktu",
+              "diperbarui",
+              "titik",
+              "provinsi",
+              "kabupaten",
+              "kecamatan",
+              "kelurahan",
+              "deskripsi",
+              "kerentanan",
+              "rekomendasi",
+              "foto"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "jenis",
+        "kecamatan",
+        "kabupaten",
+        "provinsi",
+        "gunungApi",
+        "gerakanTanahTerbaru"
+      ],
+      "additionalProperties": false
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "sumber": {
+          "type": "string",
+          "const": "MAGMA Indonesia, PVMBG"
+        },
+        "diperbaruiSumber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diambil": {
+          "type": "string"
+        },
+        "basi": {
+          "type": "boolean"
+        },
+        "tautanSumber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sumber",
+        "diperbaruiSumber",
+        "diambil",
+        "basi",
+        "tautanSumber"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "data",
+    "meta"
+  ],
+  "additionalProperties": false
+}

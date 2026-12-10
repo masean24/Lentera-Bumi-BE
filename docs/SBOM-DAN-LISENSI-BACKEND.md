@@ -1,0 +1,58 @@
+# SBOM & Lisensi Komponen Perangkat Lunak — Backend Lentera Bumi
+
+> Disusun untuk memenuhi **Peraturan 6.5 & 9.6** serta **Ketentuan Teknis 10.1–10.7** MAGMA API Hackathon 2026 (PVMBG — Badan Geologi — Kementerian ESDM).  
+> Dokumen ini siap digabungkan ke `docs/ATRIBUSI-DAN-LISENSI.md` di repositori Frontend.
+
+## 1. Ringkasan Kepatuhan Open Source
+
+- **100% komponen runtime berbasis Open Source** dengan lisensi permisif/lemah yang jelas (`MIT`, `MPL-2.0` tidak dimodifikasi, `PostgreSQL License`).
+- **Nol SDK proprietary** (koneksi ke PostgreSQL / Supabase Cloud murni memakai protokol PostgreSQL standar melalui driver `pg` MIT, dengan `docker-compose.yml` `postgres:16-alpine` sebagai *open-source drop-in replacement*).
+- **Nol lisensi GPL/AGPL**, **nol layanan LLM eksternal**, dan **nol Firebase/FCM SDK proprietary**.
+- **Hasil pemindaian dependensi produksi (`npm audit --omit=dev`):** **0 kerentanan** (`0 low, 0 moderate, 0 high, 0 critical`).
+
+---
+
+## 2. Runtime & Infrastruktur
+
+| Komponen | Versi | Sumber | Lisensi | Peran |
+| :--- | :--- | :--- | :--- | :--- |
+| Node.js (incl. `node:sqlite`) | `>= 22.13.0` (Docker: `24-alpine`, uji lokal: `26.13.1`) | https://nodejs.org | MIT | Runtime JavaScript & fallback SQLite bawaan tanpa addon C++ |
+| PostgreSQL | `16-alpine` (self-host) / PostgreSQL Cloud | https://www.postgresql.org | PostgreSQL License | Penyimpanan cache, token terenkripsi, langganan push, & worker state |
+| Caddy (templat reverse proxy) | `2.x` | https://caddyserver.com | Apache-2.0 | Terminasi HTTPS & penimpaan header `X-Forwarded-For` |
+
+---
+
+## 3. Dependensi Produksi (`dependencies`)
+
+| Nama Paket | Versi Terpasang | Sumber | Lisensi | Peran |
+| :--- | :--- | :--- | :--- | :--- |
+| `fastify` | `5.12.8` | https://fastify.dev/ | MIT | Web framework HTTP, plugin lifecycle, & logging terstruktur |
+| `@fastify/helmet` | `13.2.1` | https://github.com/fastify/fastify-helmet | MIT | Header keamanan HTTP (`CSP`, `X-Content-Type-Options`, `Referrer-Policy`, `HSTS`) |
+| `zod` | `4.6.7` | https://zod.dev | MIT | Validasi ketat masukan query/body/env (`>= 4.6.7` menutup GHSA-mrhx-c7xc-m3w5) |
+| `pg` | `8.23.1` | https://github.com/brianc/node-postgres | MIT | Driver PostgreSQL murni (kompatibel Supabase Supavisor TLS & Postgres self-host) |
+| `web-push` | `3.6.7` | https://github.com/web-push-libs/web-push | MPL-2.0 *(tidak dimodifikasi)* | Pengiriman Web Push VAPID standar browser |
+| `sanitize-html` | `2.18.2` | https://github.com/apostrophecms/sanitize-html | MIT | Sanitasi HTML berbasis AST dengan daftar putih ketat (`p, br, ol, ul, li, strong, em`) |
+| `fast-xml-parser` | `5.12.1` | https://github.com/NaturalIntelligence/fast-xml-parser | MIT | Parser XML CAP v1.2 & Atom feed dengan `processEntities: false` (anti-XXE) |
+
+---
+
+## 4. Dependensi Pengembangan & Pengujian (`devDependencies`)
+
+| Nama Paket | Versi Terpasang | Sumber | Lisensi | Peran |
+| :--- | :--- | :--- | :--- | :--- |
+| `typescript` | `5.9.3` | https://www.typescriptlang.org/ | Apache-2.0 | Kompilasi & pengecekan tipe statis |
+| `tsx` | `4.23.15` | https://tsx.hirok.io | MIT | Eksekusi skrip TypeScript lokal (`dev` & `nda:purge`) |
+| `vitest` | `3.2.7` | https://vitest.dev/ | MIT | Framework uji unit, kontrak, keamanan, & push worker |
+| `ajv` | `8.20.0` | https://ajv.js.org | MIT | Validasi ketat 18 JSON Schema 2020-12 (`contracts/v0.2.1/`) |
+| `ajv-formats` | `3.0.1` | https://github.com/ajv-validator/ajv-formats | MIT | Validasi format `uri` & `uuid` pada skema kontrak |
+| `@types/node` | `22.20.8` | https://github.com/DefinitelyTyped/DefinitelyTyped | MIT | Definisi tipe Node.js |
+| `@types/pg` | `8.23.1` | https://github.com/DefinitelyTyped/DefinitelyTyped | MIT | Definisi tipe `pg` |
+| `@types/sanitize-html` | `2.16.2` | https://github.com/DefinitelyTyped/DefinitelyTyped | MIT | Definisi tipe `sanitize-html` |
+| `@types/web-push` | `3.6.4` | https://github.com/DefinitelyTyped/DefinitelyTyped | MIT | Definisi tipe `web-push` |
+
+---
+
+## 5. Sumber Data Resmi
+
+- **MAGMA Indonesia — Pusat Vulkanologi dan Mitigasi Bencana Geologi (PVMBG), Badan Geologi, Kementerian ESDM** (`https://magma.esdm.go.id`, API `https://vsi.esdm.go.id/data`).
+- Seluruh tampilan data menyertakan atribusi literal `"MAGMA Indonesia, PVMBG"`, waktu pembaruan sumber, penanda `meta.basi`, serta keterangan bahwa Lentera Bumi **bukan kanal peringatan resmi PVMBG**.

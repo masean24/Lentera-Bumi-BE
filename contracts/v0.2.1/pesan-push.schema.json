@@ -1,0 +1,32 @@
+{
+  "title": "pesan-push",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "judul": {
+      "type": "string"
+    },
+    "isi": {
+      "type": "string"
+    },
+    "tautan": {
+      "type": "string",
+      "format": "starts_with",
+      "pattern": "^\\/.*"
+    },
+    "tag": {
+      "type": "string"
+    },
+    "waktuSumber": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "judul",
+    "isi",
+    "tautan",
+    "tag",
+    "waktuSumber"
+  ],
+  "additionalProperties": false
+}

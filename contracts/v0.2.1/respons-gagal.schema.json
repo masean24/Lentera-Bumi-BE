@@ -1,0 +1,34 @@
+{
+  "title": "respons-gagal",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "galat": {
+      "type": "object",
+      "properties": {
+        "kode": {
+          "type": "string",
+          "enum": [
+            "MASUKAN_TIDAK_SAH",
+            "TIDAK_DITEMUKAN",
+            "TERLALU_SERING",
+            "SUMBER_TIDAK_TERSEDIA",
+            "GALAT_SERVER"
+          ]
+        },
+        "pesan": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kode",
+        "pesan"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "galat"
+  ],
+  "additionalProperties": false
+}

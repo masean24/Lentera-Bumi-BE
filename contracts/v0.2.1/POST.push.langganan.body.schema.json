@@ -1,0 +1,105 @@
+{
+  "title": "POST.push.langganan.body",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "langgananPush": {
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "type": "string",
+          "format": "uri"
+        },
+        "keys": {
+          "type": "object",
+          "properties": {
+            "p256dh": {
+              "type": "string",
+              "minLength": 1
+            },
+            "auth": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "p256dh",
+            "auth"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "endpoint",
+        "keys"
+      ],
+      "additionalProperties": false
+    },
+    "lokasi": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "lat": {
+              "type": "number",
+              "minimum": -11.5,
+              "maximum": 6.5
+            },
+            "lng": {
+              "type": "number",
+              "minimum": 94.5,
+              "maximum": 141.5
+            },
+            "jenis": {
+              "type": "string",
+              "const": "titik"
+            }
+          },
+          "required": [
+            "lat",
+            "lng",
+            "jenis"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jenis": {
+              "type": "string",
+              "const": "kecamatan"
+            },
+            "idKecamatan": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "jenis",
+            "idKecamatan"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "jenis": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "gunung-api",
+          "gempa",
+          "abu-vulkanik",
+          "gerakan-tanah"
+        ]
+      }
+    }
+  },
+  "required": [
+    "langgananPush",
+    "lokasi",
+    "jenis"
+  ],
+  "additionalProperties": false
+}

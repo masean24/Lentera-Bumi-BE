@@ -1,0 +1,68 @@
+{
+  "title": "PATCH.push.langganan.id.body",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "jenis": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "gunung-api",
+          "gempa",
+          "abu-vulkanik",
+          "gerakan-tanah"
+        ]
+      }
+    },
+    "lokasi": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "lat": {
+              "type": "number",
+              "minimum": -11.5,
+              "maximum": 6.5
+            },
+            "lng": {
+              "type": "number",
+              "minimum": 94.5,
+              "maximum": 141.5
+            },
+            "jenis": {
+              "type": "string",
+              "const": "titik"
+            }
+          },
+          "required": [
+            "lat",
+            "lng",
+            "jenis"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jenis": {
+              "type": "string",
+              "const": "kecamatan"
+            },
+            "idKecamatan": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "jenis",
+            "idKecamatan"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "additionalProperties": false
+}

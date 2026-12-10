@@ -1,0 +1,155 @@
+{
+  "title": "GET.gempa.id",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "data": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "judul": {
+          "type": "string"
+        },
+        "waktuKejadian": {
+          "type": "object",
+          "properties": {
+            "lokal": {
+              "type": "string"
+            },
+            "zona": {
+              "type": "string",
+              "enum": [
+                "WIB",
+                "WITA",
+                "WIT"
+              ]
+            },
+            "iso": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "lokal",
+            "zona",
+            "iso"
+          ],
+          "additionalProperties": false
+        },
+        "magnitudo": {
+          "type": "number"
+        },
+        "kedalamanKm": {
+          "type": "number"
+        },
+        "titik": {
+          "type": "object",
+          "properties": {
+            "lat": {
+              "type": "number",
+              "minimum": -11.5,
+              "maximum": 6.5
+            },
+            "lng": {
+              "type": "number",
+              "minimum": 94.5,
+              "maximum": 141.5
+            }
+          },
+          "required": [
+            "lat",
+            "lng"
+          ],
+          "additionalProperties": false
+        },
+        "lokasi": {
+          "type": "string"
+        },
+        "kotaTerdekat": {
+          "type": "string"
+        },
+        "intensitasMmi": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "berpotensiTsunami": {
+          "type": "boolean"
+        },
+        "deskripsiHtml": {
+          "type": "string"
+        },
+        "rekomendasiHtml": {
+          "type": "string"
+        },
+        "peta": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "judul",
+        "waktuKejadian",
+        "magnitudo",
+        "kedalamanKm",
+        "titik",
+        "lokasi",
+        "kotaTerdekat",
+        "intensitasMmi",
+        "berpotensiTsunami",
+        "deskripsiHtml",
+        "rekomendasiHtml",
+        "peta"
+      ],
+      "additionalProperties": false
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "sumber": {
+          "type": "string",
+          "const": "MAGMA Indonesia, PVMBG"
+        },
+        "diperbaruiSumber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diambil": {
+          "type": "string"
+        },
+        "basi": {
+          "type": "boolean"
+        },
+        "tautanSumber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sumber",
+        "diperbaruiSumber",
+        "diambil",
+        "basi",
+        "tautanSumber"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "data",
+    "meta"
+  ],
+  "additionalProperties": false
+}

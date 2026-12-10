@@ -1,0 +1,53 @@
+# ==============================================================================
+# Lentera Bumi Backend — Docker Compose Self-Host (Open-Source Drop-in PVMBG)
+# ==============================================================================
+# Menyediakan PostgreSQL 16 open-source lokal sebagai pengganti drop-in Supabase
+# Cloud (driver murni `pg` tanpa SDK proprietary — Ketentuan Teknis 10.1 & 10.5).
+# ==============================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: lentera_bumi
+      POSTGRES_USER: lentera
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ganti-sandi-kuat-lokal}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./sql/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lentera -d lentera_bumi"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "4000"
+      DATABASE_URL: "postgresql://lentera:${POSTGRES_PASSWORD:-ganti-sandi-kuat-lokal}@postgres:5432/lentera_bumi"
+      DATABASE_SSL: "false"
+    ports:
+      # Hanya bind ke loopback host agar tidak terbuka langsung ke internet publik
+      - "127.0.0.1:4000:4000"
+    networks:
+      - internal
+
+volumes:
+  pg_data:
+
+networks:
+  internal:
+    driver: bridge

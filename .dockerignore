@@ -1,0 +1,18 @@
+# Dokumen NDA/aturan, panduan lokal, & data lokal (tidak boleh masuk Docker image)
+.local-aturan/
+.local-panduan/
+.git/
+.env
+.env.*
+
+# Build & dev artifacts
+node_modules/
+dist/
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+coverage/
+tests/
+docs/fe-handoff/mocks/

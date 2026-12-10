@@ -1,0 +1,117 @@
+{
+  "title": "POST.push.langganan",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "data": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "wilayah": {
+          "type": "string"
+        },
+        "ringkasanZona": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "jenis": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "gunung-api",
+              "gempa",
+              "abu-vulkanik",
+              "gerakan-tanah"
+            ]
+          }
+        },
+        "menerimaGempa": {
+          "type": "boolean"
+        },
+        "dibuat": {
+          "type": "string"
+        },
+        "kabarTerakhir": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "judul": {
+                  "type": "string"
+                },
+                "waktu": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "judul",
+                "waktu"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "wilayah",
+        "ringkasanZona",
+        "jenis",
+        "menerimaGempa",
+        "dibuat",
+        "kabarTerakhir"
+      ],
+      "additionalProperties": false
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "sumber": {
+          "type": "string",
+          "const": "MAGMA Indonesia, PVMBG"
+        },
+        "diperbaruiSumber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diambil": {
+          "type": "string"
+        },
+        "basi": {
+          "type": "boolean"
+        },
+        "tautanSumber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sumber",
+        "diperbaruiSumber",
+        "diambil",
+        "basi",
+        "tautanSumber"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "data",
+    "meta"
+  ],
+  "additionalProperties": false
+}

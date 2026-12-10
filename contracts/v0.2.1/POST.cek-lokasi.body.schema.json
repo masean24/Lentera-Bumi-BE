@@ -1,0 +1,22 @@
+{
+  "title": "POST.cek-lokasi.body",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "lat": {
+      "type": "number",
+      "minimum": -11.5,
+      "maximum": 6.5
+    },
+    "lng": {
+      "type": "number",
+      "minimum": 94.5,
+      "maximum": 141.5
+    }
+  },
+  "required": [
+    "lat",
+    "lng"
+  ],
+  "additionalProperties": false
+}

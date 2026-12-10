@@ -1,0 +1,40 @@
+{
+  "name": "lentera-bumi-backend",
+  "version": "0.3.0",
+  "description": "Backend proxy, cache, normalizer, dan Push Worker untuk Lentera Bumi (MAGMA API Hackathon 2026)",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "nda:purge": "tsx scripts/nda-purge.ts",
+    "vapid:generate": "node -e \"import('web-push').then(m => console.log(JSON.stringify(m.default.generateVAPIDKeys(), null, 2)))\""
+  },
+  "dependencies": {
+    "@fastify/helmet": "^13.0.1",
+    "fast-xml-parser": "^5.3.0",
+    "fastify": "^5.4.0",
+    "pg": "^8.16.0",
+    "sanitize-html": "^2.17.0",
+    "web-push": "^3.6.7",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/pg": "^8.15.0",
+    "@types/sanitize-html": "^2.16.0",
+    "@types/web-push": "^3.6.4",
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  }
+}

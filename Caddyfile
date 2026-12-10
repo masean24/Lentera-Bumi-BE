@@ -1,0 +1,26 @@
+# ==============================================================================
+# Contoh Konfigurasi Reverse Proxy HTTPS (Caddy) — Lentera Bumi
+# ==============================================================================
+# Menimpa header X-Forwarded-For dengan IP asli klien ({remote_host}) sehingga
+# rate limiter backend tidak dapat dibypass lewat pemalsuan header X-Forwarded-For.
+# Backend Fastify tetap berada di jaringan internal (tidak diberi domain publik).
+# ==============================================================================
+
+{$PUBLIC_DOMAIN:lentera-bumi.example.id} {
+	encode gzip zstd
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Semua trafik web dan /api/* masuk ke Frontend Next.js (yang meneruskan /api/*
+	# ke BACKEND_URL internal via next.config.ts rewrites).
+	reverse_proxy frontend:3000 {
+		# Wajib timpa X-Forwarded-For agar IP spoofing oleh klien tidak mungkin terjadi
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Real-IP {remote_host}
+	}
+}

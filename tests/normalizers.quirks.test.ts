@@ -1,0 +1,134 @@
+import { describe, expect, it } from "vitest";
+import {
+  convertUtcToLocalWaktu,
+  deriveVarPeriode,
+  extractDeterministicKerentanan,
+  mergeVolcanoListAndStatusDate,
+  normalizeDateOnly,
+  normalizeLocalDateTime,
+  normalizePagA,
+  normalizePagB,
+  normalizePagC,
+  normalizeVolcanoNameKey,
+  parseDailySeismicFromVars,
+  volcanoMatchesKabupaten,
+} from "../src/magma/normalizers.js";
+
+describe("Normalisasi 15 Quirk MAGMA API v2", () => {
+  it("Quirk #3: menormalkan 3 format paginasi (Pag-A, Pag-B datar, Pag-C 0-indexed)", () => {
+    const pagA = normalizePagA({ data: [1, 2], meta: { current_page: 2, last_page: 5, total: 10 } });
+    expect(pagA).toEqual({ items: [1, 2], page: 2, totalPages: 5, total: 10 });
+
+    const pagB = normalizePagB({ data: ["a"], current_page: 3, last_page: 4, total: 40 });
+    expect(pagB).toEqual({ items: ["a"], page: 3, totalPages: 4, total: 40 });
+
+    const pagC = normalizePagC({ success: true, data: { total: 25, offset: 10, limit: 10, data: ["x"] } }, 1);
+    expect(pagC).toEqual({ items: ["x"], page: 2, totalPages: 3, total: 25 });
+  });
+
+  it("Quirk #5: mengekstrak kerentanan secara deterministik dan mengembalikan null jika tidak tertulis", () => {
+    expect(
+      extractDeterministicKerentanan(
+        "<p>Longsor terjadi. Lokasi berada pada Zona Kerentanan Gerakan Tanah Menengah-Tinggi.</p>",
+      ),
+    ).toContain("Zona Kerentanan Gerakan Tanah Menengah-Tinggi");
+    expect(
+      extractDeterministicKerentanan("<p>Hujan deras memicu tebing retak di pinggir jalan.</p>"),
+    ).toBeNull();
+  });
+
+  it("Quirk #6 & #7: menormalkan jam bertanda hubung (12-21-00) dan tanggal d-m-Y (07-12-2026)", () => {
+    expect(normalizeLocalDateTime("2026-12-08 12-21-00")).toBe("2026-12-08 12:21:00");
+    expect(normalizeLocalDateTime("", "08-12-2026", "09-05-00")).toBe("2026-12-08 09:05:00");
+    expect(normalizeDateOnly("07-12-2026")).toBe("2026-12-07");
+    expect(normalizeDateOnly("2026-12-07T03:00:00Z")).toBe("2026-12-07");
+  });
+
+  it("Quirk #9 & #10: menurunkan periode dari noticenumber dan mengonversi VONA issued_utc ke zona gunung", () => {
+    expect(deriveVarPeriode("202612100600", "WIB")).toBe("00:00–06:00 WIB");
+    expect(deriveVarPeriode("202612101200", "WITA")).toBe("06:00–12:00 WITA");
+    expect(deriveVarPeriode("202612101800", "WIT")).toBe("12:00–18:00 WIT");
+    expect(deriveVarPeriode("202612102400", "WIB")).toBe("00:00–24:00 WIB");
+
+    const wita = convertUtcToLocalWaktu("2026-12-09 13:30:00", "WITA");
+    expect(wita).toEqual({
+      lokal: "2026-12-09 21:30:00",
+      zona: "WITA",
+      iso: "2026-12-09T13:30:00Z",
+    });
+  });
+
+  it("Quirk #12 & #13: mencocokkan variasi Ili/Ile, multi-kabupaten koma, dan menjaga kode: null", () => {
+    expect(normalizeVolcanoNameKey("Ile Lewotolok")).toBe(
+      normalizeVolcanoNameKey("Ili Lewotolok"),
+    );
+    expect(volcanoMatchesKabupaten("Sleman, Magelang, Boyolali, Klaten", "KABUPATEN MAGELANG")).toBe(true);
+    expect(volcanoMatchesKabupaten("Sleman, Magelang", "KABUPATEN BANTUL")).toBe(false);
+
+    const unmatched: string[] = [];
+    const merged = mergeVolcanoListAndStatusDate(
+      [
+        {
+          ga_code: "ILT",
+          ga_nama_gapi: "Ile Lewotolok",
+          ga_kab_gapi: "Lembata",
+          ga_prov_gapi: "Nusa Tenggara Timur",
+          ga_elev_gapi: 1423,
+          ga_lat_gapi: -8.272,
+          ga_lon_gapi: 123.505,
+          ga_status: 2,
+          has_vona: false,
+          since: { date: "2026-11-01", timezone_type: 8 },
+        },
+      ],
+      {
+        latest: [
+          {
+            level: 3,
+            status: "Level III (Siaga)",
+            daftar_gunungapi: [
+              { name: "Ili Lewotolok", date: "2026-12-09" },
+              { name: "Gunung Misterius", date: "2026-12-01" },
+            ],
+          },
+        ],
+      },
+      (name) => unmatched.push(name),
+    );
+
+    const ilt = merged.find((m) => m.ringkas.kode === "ILT");
+    expect(ilt?.ringkas.level.angka).toBe(3); // status-date menang atas volcano/list (Quirk #12)
+    expect(ilt?.ringkas.berlakuSejak).toBe("2026-12-09");
+    expect(unmatched).toEqual(["Gunung Misterius"]);
+    expect(merged.some((m) => m.ringkas.nama === "Gunung Misterius" && m.ringkas.kode === null)).toBe(true);
+  });
+
+  it("menjumlahkan hitungan gempa harian murni dari beberapa laporan VAR di hari yang sama", () => {
+    const daily = parseDailySeismicFromVars([
+      {
+        laporan_terakhir: {
+          noticenumber: "202612100600",
+          tanggal: "2026-12-10",
+          gempa: { deskripsi: ["20 kali gempa Guguran.", "2 kali gempa Hembusan."] },
+        },
+      },
+      {
+        laporan_terakhir: {
+          noticenumber: "202612101200",
+          tanggal: "2026-12-10",
+          gempa: { deskripsi: ["25 kali gempa Guguran.", "1 kali gempa Vulkanik Dangkal."] },
+        },
+      },
+    ]);
+    expect(daily).toEqual([
+      {
+        tanggal: "2026-12-10",
+        guguran: 45,
+        hembusan: 2,
+        vulkanikDangkal: 1,
+        vulkanikDalam: 0,
+        tektonikLokal: 0,
+      },
+    ]);
+  });
+});
