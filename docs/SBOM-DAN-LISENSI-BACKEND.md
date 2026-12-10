@@ -32,7 +32,7 @@
 | `pg` | `8.23.1` | https://github.com/brianc/node-postgres | MIT | Driver PostgreSQL murni (kompatibel Supabase Supavisor TLS & Postgres self-host) |
 | `web-push` | `3.6.7` | https://github.com/web-push-libs/web-push | MPL-2.0 *(tidak dimodifikasi)* | Pengiriman Web Push VAPID standar browser |
 | `sanitize-html` | `2.18.2` | https://github.com/apostrophecms/sanitize-html | MIT | Sanitasi HTML berbasis AST dengan daftar putih ketat (`p, br, ol, ul, li, strong, em`) |
-| `sharp` | `0.35.6` | https://sharp.pixelplumbing.com/ | Apache-2.0 | Kompresi & resize gambar raster besar (`> 250 KB`, mis. peta gempa) ke WebP maks. lebar `1200 px` di proxy `/api/gambar` |
+| `jimp` | `2.3.0` | https://jimp-dev.github.io/jimp/ | MIT | Kompresi & resize pure-JS gambar raster besar (`> 250 KB`, mis. peta gempa) ke JPEG maks. lebar `1200 px` di proxy `/api/gambar` (nol dependensi native) |
 | `fast-xml-parser` | `5.12.1` | https://github.com/NaturalIntelligence/fast-xml-parser | MIT | Parser XML CAP v1.2 & Atom feed dengan `processEntities: false` (anti-XXE) |
 
 ---

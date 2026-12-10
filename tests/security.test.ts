@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import sharp from "sharp";
+import { Jimp } from "jimp";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { SqliteRepository } from "../src/db/sqlite.js";
@@ -464,7 +464,7 @@ describe("Kontrol Keamanan Wajib (Audit 7% & Aturan MAGMA)", () => {
     expect(b1.statusCode).toBe(200);
   });
 
-  it("13. Catatan FE #3 & #4: verifyImageExists mengembalikan false pada 404 & proxy mengecilkan PNG besar >250KB ke WebP <=1200px", async () => {
+  it("13. Catatan FE #3 & #4: verifyImageExists mengembalikan false pada 404 & proxy mengecilkan PNG besar >250KB ke JPEG <=1200px", async () => {
     // Uji HEAD 404 -> false
     const repo = new SqliteRepository(":memory:");
     await repo.init();
@@ -488,14 +488,15 @@ describe("Kontrol Keamanan Wajib (Audit 7% & Aturan MAGMA)", () => {
     expect(await svc.verifyImageExists("https://magma.vsi.esdm.go.id/img/missing.png")).toBe(false);
     expect(await svc.verifyImageExists("https://magma.vsi.esdm.go.id/img/ok.png")).toBe(true);
 
-    // Uji kompresi PNG besar (> 250 KB, < 5 MB, lebar 1600 px) -> WebP lebar <= 1200 px + ETag 304
-    const rawPixels = Buffer.alloc(1600 * 800 * 3);
-    for (let i = 0; i < rawPixels.length; i++) {
-      rawPixels[i] = (i * 73 + (i >> 4)) & 0xff;
+    // Uji kompresi PNG besar (> 250 KB, < 5 MB, lebar 1600 px) -> JPEG lebar <= 1200 px + ETag 304
+    const synth = new Jimp({ width: 1600, height: 800, color: 0xffffffff });
+    for (let i = 0; i < synth.bitmap.data.length; i += 4) {
+      synth.bitmap.data[i] = (i * 37) & 0xff;
+      synth.bitmap.data[i + 1] = (i * 73) & 0xff;
+      synth.bitmap.data[i + 2] = (i * 19) & 0xff;
+      synth.bitmap.data[i + 3] = 255;
     }
-    const bigPng = await sharp(rawPixels, { raw: { width: 1600, height: 800, channels: 3 } })
-      .png({ compressionLevel: 0 })
-      .toBuffer();
+    const bigPng = await synth.getBuffer("image/png");
     expect(bigPng.length).toBeGreaterThan(250 * 1024);
     expect(bigPng.length).toBeLessThan(5 * 1024 * 1024);
 
@@ -514,10 +515,10 @@ describe("Kontrol Keamanan Wajib (Audit 7% & Aturan MAGMA)", () => {
     const imgUrl = `/api/gambar?u=${encodeURIComponent("https://vsi.esdm.go.id/gempa/peta-besar.png")}`;
     const resImg = await ctx.app.inject({ method: "GET", url: imgUrl });
     expect(resImg.statusCode).toBe(200);
-    expect(resImg.headers["content-type"]).toBe("image/webp");
+    expect(resImg.headers["content-type"]).toBe("image/jpeg");
     expect(resImg.rawPayload.length).toBeLessThan(bigPng.length);
-    const metaOut = await sharp(resImg.rawPayload).metadata();
-    expect(metaOut.width).toBeLessThanOrEqual(1200);
+    const outImg = await Jimp.fromBuffer(resImg.rawPayload);
+    expect(outImg.width).toBeLessThanOrEqual(1200);
 
     // Uji 304 Not Modified via ETag
     const etag = String(resImg.headers.etag);

@@ -82,7 +82,7 @@ Warga di sekitar gunung api, zona rawan gerakan tanah, atau daerah rawan gempa m
 | Validasi masukan & env | `zod` (`>= 4.6.7`) | MIT |
 | Driver PostgreSQL | `pg` (murni protokol PostgreSQL standar) | MIT |
 | Web Push standar | `web-push` (VAPID, tidak dimodifikasi) | MPL-2.0 |
-| Sanitasi HTML, optimasi gambar & parser XML CAP | `sanitize-html`, `sharp`, `fast-xml-parser` | MIT / Apache-2.0 |
+| Sanitasi HTML, optimasi gambar & parser XML CAP | `sanitize-html`, `jimp`, `fast-xml-parser` | MIT |
 | Pengujian & validasi skema | `typescript`, `vitest`, `ajv`, `ajv-formats` | Apache-2.0 / MIT |
 
 Daftar lengkap versi dan sumber seluruh komponen tersedia di [`docs/SBOM-DAN-LISENSI-BACKEND.md`](docs/SBOM-DAN-LISENSI-BACKEND.md).

@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import sharp from "sharp";
+import { Jimp } from "jimp";
 import type { AppConfig } from "../config.js";
 import type { FetchLike } from "../magma/client.js";
 import { sha256Hex } from "../security/crypto.js";
@@ -252,18 +252,21 @@ export function registerMediaRoutes(
       );
     }
 
-    // Catatan FE #4: kecilkan gambar raster besar (> 250 KB, mis. peta gempa 2,5 MB PNG) ke WebP <= 1200px
+    // Catatan FE #4: kecilkan gambar raster besar (> 250 KB, mis. peta gempa 2,5 MB PNG) ke JPEG <= 1200px (pure JS jimp, 100% portabel)
     let servedMime = rawMime;
-    if (rawMime !== "image/gif" && body.length > OPTIMIZE_THRESHOLD_BYTES) {
+    if (
+      (rawMime === "image/png" || rawMime === "image/jpeg") &&
+      body.length > OPTIMIZE_THRESHOLD_BYTES
+    ) {
       try {
-        const optimized = await sharp(body, { limitInputPixels: 40_000_000 })
-          .rotate()
-          .resize({ width: MAX_OPTIMIZED_WIDTH, withoutEnlargement: true })
-          .webp({ quality: 80 })
-          .toBuffer();
+        const img = await Jimp.fromBuffer(body);
+        if (img.width > MAX_OPTIMIZED_WIDTH) {
+          img.resize({ w: MAX_OPTIMIZED_WIDTH });
+        }
+        const optimized = await img.getBuffer("image/jpeg", { quality: 82 });
         if (optimized.length > 0 && optimized.length < body.length) {
           body = optimized;
-          servedMime = "image/webp";
+          servedMime = "image/jpeg";
         }
       } catch {
         // Fallback aman ke gambar asli terverifikasi bila kompresi gagal
