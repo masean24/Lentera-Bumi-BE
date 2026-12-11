@@ -98,7 +98,10 @@ export function registerLocationRoutes(app: FastifyInstance, service: MagmaServi
           normalizeGerakanTanahListItem(item, service.appConfig.magmaImageHosts),
         )
         .slice(0, 5); // Kontrak maxItems: 5
-      service.rememberGroundMovementItems(gerakanTanahTerbaru);
+      await service.enrichGroundMovementKerentanan(gerakanTanahTerbaru, {
+        allowUpstreamFetch: true,
+        maxUpstreamFetches: 5,
+      });
     }
 
     const data: HasilCekWilayah = {

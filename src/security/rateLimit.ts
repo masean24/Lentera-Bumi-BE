@@ -97,17 +97,33 @@ export class TrustedProxyMatcher {
   }
 
   /**
-   * Mengekstrak IP klien nyata: hanya percaya X-Forwarded-For jika socket berasal dari TRUSTED_PROXY_IPS
-   * ATAU jika request terautentikasi dengan X-Internal-Proxy-Secret dari server Frontend (trustProxyOverride = true).
+   * Mengekstrak IP klien nyata:
+   * - Hanya percaya X-Client-IP atau X-Forwarded-For jika request terautentikasi dengan
+   *   X-Internal-Proxy-Secret dari server Frontend (trustProxyOverride = true), atau
+   *   jika socket berasal dari TRUSTED_PROXY_IPS (khusus X-Forwarded-For).
+   * - X-Client-IP diprioritaskan saat trustProxyOverride = true agar tidak terpengaruh
+   *   penambahan hop IP server FE oleh Cloudflare/Traefik pada X-Forwarded-For.
    */
   public resolveClientIp(
     remoteAddress: string | undefined,
     xForwardedFor: string | string[] | undefined,
     trustProxyOverride = false,
+    trustedClientIpHeader?: string | string[] | undefined,
   ): string {
     const directIp = normalizeIp(remoteAddress) || "unknown";
     if (!trustProxyOverride && !this.isTrusted(remoteAddress)) {
       return directIp;
+    }
+
+    if (trustProxyOverride && trustedClientIpHeader) {
+      const rawClient = Array.isArray(trustedClientIpHeader)
+        ? trustedClientIpHeader[0]
+        : trustedClientIpHeader;
+      const firstToken = rawClient?.split(",")[0];
+      const normClient = normalizeIp(firstToken);
+      if (normClient && net.isIP(normClient) !== 0) {
+        return normClient;
+      }
     }
 
     const headerVal = Array.isArray(xForwardedFor)

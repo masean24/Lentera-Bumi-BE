@@ -6,6 +6,8 @@ import {
   formatRekomendasiHtml,
   mergeVolcanoListAndStatusDate,
   normalizeDateOnly,
+  normalizeGerakanTanahDetail,
+  normalizeGerakanTanahListItem,
   normalizeLocalDateTime,
   normalizePagA,
   normalizePagB,
@@ -45,6 +47,50 @@ describe("Normalisasi 15 Quirk MAGMA API v2", () => {
         "a. Morfologi Secara geomorfologi, Kawasan Koto Baru terletak pada zona dataran graben.",
       ),
     ).toBeNull();
+
+    // Cek ekstraksi dari field rekomendasi pada list MAGMA & prioritas rentang ("Menengah hingga Tinggi") pada detail
+    const fromListRek = normalizeGerakanTanahListItem(
+      {
+        id: "gm-garut-1",
+        judul: "Kajian Garut",
+        local_datetime: "2026-12-08 10:00:00",
+        time_zone: "WIB",
+        latitude: -7.46,
+        longitude: 107.88,
+        provinsi: "Jawa Barat",
+        kabupaten_kota: "Garut",
+        kecamatan: "Singajaya",
+        kelurahan: "Girimukti",
+        kerentanan: null,
+        deskripsi: "Bersama ini kami sampaikan laporan hasil penyelidikan lapangan...",
+        rekomendasi:
+          "Kesimpulan Berdasarkan Peta Zona Kerentanan Gerakan Tanah Kabupaten Garut, lokasi ini terletak pada Zona Kerentanan Gerakan Tanah Menengah hingga Tinggi.",
+      },
+      ["vsi.esdm.go.id"],
+    );
+    expect(fromListRek.kerentanan).toBe("Menengah hingga Tinggi");
+
+    const fromDetail = normalizeGerakanTanahDetail(
+      {
+        data: {
+          laporan: {
+            id: "gm-garut-1",
+            judul: "Kajian Garut",
+            local_datetime: "2026-12-08 10-00-00",
+            time_zone: "WIB",
+            tingkat_kerentanan: [],
+            deskripsi:
+              "<p>Zona Kerentanan Gerakan Tanah sebagian besar di zona Menengah dan sebagian kecil di zona Tinggi.</p>",
+          },
+          rekomendasi: [
+            "Lokasi terletak pada Zona Kerentanan Gerakan Tanah Menengah hingga Tinggi.",
+          ],
+        },
+      },
+      null,
+      ["vsi.esdm.go.id"],
+    );
+    expect(fromDetail.kerentanan).toBe("Menengah hingga Tinggi");
   });
 
   it("Catatan FE #2: mengubah rekomendasi teks polos bernomor MAGMA menjadi <ol><li> tersanitasi", () => {

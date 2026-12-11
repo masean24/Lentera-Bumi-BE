@@ -19,6 +19,7 @@ import {
   buildMeta,
   mergeVolcanoListAndStatusDate,
   normalizeCekLokasiTitik,
+  normalizeGerakanTanahDetail,
   normalizeGerakanTanahListItem,
   normalizeKamera,
   normalizePagA,
@@ -68,8 +69,8 @@ export class MagmaService {
   }
 
   /**
-   * Mengecek apakah URL gambar resmi MAGMA benar-benar ada (tidak 404/410) dengan HEAD ter-cache 10 menit
-   * tanpa Bearer token agar FE tidak menerima tautan foto 404 (Catatan FE #3).
+   * Mengecek apakah URL gambar resmi MAGMA benar-benar ada (tidak 404/410, bukan HTML soft-404,
+   * bukan berkas kosong) dengan HEAD ter-cache 10 menit tanpa Bearer token agar FE tidak menerima foto rusak.
    */
   public async verifyImageExists(rawUrl: string | null | undefined): Promise<boolean> {
     if (!rawUrl || typeof rawUrl !== "string") return false;
@@ -93,7 +94,22 @@ export class MagmaService {
         redirect: "error",
         signal: AbortSignal.timeout(2_500),
       });
-      const exists = res.status !== 404 && res.status !== 410;
+      const rawMime = (res.headers.get("content-type") ?? "")
+        .split(";")[0]!
+        .trim()
+        .toLowerCase();
+      const contentLen = (res.headers.get("content-length") ?? "").trim();
+      const isAllowedRaster =
+        rawMime === "" ||
+        rawMime === "image/jpeg" ||
+        rawMime === "image/png" ||
+        rawMime === "image/webp" ||
+        rawMime === "image/gif";
+      const exists =
+        res.status === 405
+          ? true
+          : res.ok && isAllowedRaster && contentLen !== "0";
+
       if (this.imageExistsCache.size >= 500) {
         const oldest = this.imageExistsCache.keys().next().value;
         if (oldest) this.imageExistsCache.delete(oldest);
@@ -565,16 +581,104 @@ export class MagmaService {
   public rememberGroundMovementItems(items: TanggapanGerakanTanah[]): void {
     for (const item of items) {
       if (!item.id) continue;
+      const prev = this.gmMetaMap.get(item.id);
       this.gmMetaMap.set(item.id, {
         titik: item.titik,
         provinsi: item.provinsi,
         kabupaten: item.kabupaten,
         kecamatan: item.kecamatan,
         kelurahan: item.kelurahan,
-        kerentanan: item.kerentanan,
+        kerentanan: item.kerentanan ?? prev?.kerentanan ?? null,
         foto: item.foto,
       });
     }
+  }
+
+  /**
+   * Melengkapi `kerentanan` item daftar gerakan tanah ketika potongan 300 karakter dari list MAGMA
+   * terpotong sebelum subbagian resmi "Kerentanan Gerakan Tanah".
+   * Memakai cache DB (`v2:gm:detail:<id>`, TTL 6 jam — >= 30 mnt per Quirk #11 & sesuai KONTRAK §5)
+   * sehingga tiap laporan diambil paling banyak 1 kali per 6 jam dan langsung siap saat detail dibuka.
+   */
+  public async enrichGroundMovementKerentanan(
+    items: TanggapanGerakanTanah[],
+    options?: { allowUpstreamFetch?: boolean; maxUpstreamFetches?: number },
+  ): Promise<TanggapanGerakanTanah[]> {
+    const allowUpstream =
+      Boolean(options?.allowUpstreamFetch) && this.config.magmaMode !== "mock";
+    const maxFetches = Math.max(0, options?.maxUpstreamFetches ?? 15);
+    const toFetch: TanggapanGerakanTanah[] = [];
+
+    for (const item of items) {
+      if (item.kerentanan || !item.id) continue;
+
+      const mem = this.gmMetaMap.get(item.id);
+      if (mem?.kerentanan) {
+        item.kerentanan = mem.kerentanan;
+        continue;
+      }
+
+      const cached = await this.repo.getCache(`v2:gm:detail:${item.id}`).catch(() => null);
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached.payloadJson) as Record<string, unknown>;
+          const det = normalizeGerakanTanahDetail(
+            parsed,
+            mem ?? null,
+            this.config.magmaImageHosts,
+          );
+          if (det.kerentanan) {
+            item.kerentanan = det.kerentanan;
+            continue;
+          }
+        } catch {
+          // Abaikan cache korup
+        }
+      }
+
+      if (allowUpstream && toFetch.length < maxFetches) {
+        toFetch.push(item);
+      }
+    }
+
+    if (toFetch.length > 0) {
+      const concurrency = 4;
+      let cursor = 0;
+      const worker = async (): Promise<void> => {
+        while (cursor < toFetch.length) {
+          const current = toFetch[cursor++]!;
+          try {
+            const detailRes = await this.client.fetchAuthJson<Record<string, unknown>>(
+              `/api/v2/ground-movement/${encodeURIComponent(current.id)}`,
+              {},
+              {
+                cacheKey: `v2:gm:detail:${current.id}`,
+                ttlMs: 6 * HOUR,
+                staleThresholdMs: 6 * HOUR,
+                tautanSumber: "https://magma.esdm.go.id/v1/gerakan-tanah/tanggapan-kejadian",
+              },
+            );
+            const det = normalizeGerakanTanahDetail(
+              detailRes.payload,
+              this.gmMetaMap.get(current.id) ?? null,
+              this.config.magmaImageHosts,
+            );
+            if (det.kerentanan) {
+              current.kerentanan = det.kerentanan;
+            }
+          } catch {
+            // Jangan gagalkan daftar bila 1 detail lambat/gagal
+          }
+        }
+      };
+
+      await Promise.all(
+        Array.from({ length: Math.min(concurrency, toFetch.length) }, () => worker()),
+      );
+    }
+
+    this.rememberGroundMovementItems(items);
+    return items;
   }
 
   public async getGroundMovementListMeta(id: string): Promise<GroundMovementListMeta | null> {

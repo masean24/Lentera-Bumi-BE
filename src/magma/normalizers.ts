@@ -995,6 +995,18 @@ export interface GroundMovementListMeta {
   foto: string | null;
 }
 
+function pickMoreSpecificKerentanan(
+  primary: string | null,
+  secondary: string | null,
+): string | null {
+  if (!primary) return secondary;
+  if (!secondary) return primary;
+  const primaryIsRange = primary.includes(" hingga ");
+  const secondaryIsRange = secondary.includes(" hingga ");
+  if (secondaryIsRange && !primaryIsRange) return secondary;
+  return primary;
+}
+
 export function normalizeGerakanTanahListItem(
   raw: Record<string, unknown>,
   allowedImageHosts: string[],
@@ -1004,10 +1016,14 @@ export function normalizeGerakanTanahListItem(
   const iso = normalizeIsoTimestamp(raw.iso_datetime ?? lokal, zona);
   const deskripsi = stripHtmlToText(String(raw.deskripsi ?? ""));
   const rawKerText = typeof raw.kerentanan === "string" ? raw.kerentanan : null;
-  const kerentanan =
-    extractDeterministicKerentanan(rawKerText) ??
-    extractDeterministicKerentanan(deskripsi);
   const rawRek = raw.rekomendasi ? stripHtmlToText(String(raw.rekomendasi)) : "";
+  const kerentanan = pickMoreSpecificKerentanan(
+    pickMoreSpecificKerentanan(
+      extractDeterministicKerentanan(rawKerText),
+      extractDeterministicKerentanan(rawRek),
+    ),
+    extractDeterministicKerentanan(deskripsi),
+  );
 
   return {
     id: String(raw.id ?? "").trim(),
@@ -1047,6 +1063,16 @@ export function normalizeGerakanTanahDetail(
   const rawDeskHtml = String(lap.deskripsi ?? "");
   const deskripsi = stripHtmlToText(rawDeskHtml);
 
+  let rekomendasi: string | null = null;
+  if (Array.isArray(inner.rekomendasi) && inner.rekomendasi.length > 0) {
+    const cleaned = inner.rekomendasi
+      .map((r) => stripHtmlToText(String(r)))
+      .filter(Boolean);
+    rekomendasi = cleaned.length > 0 ? cleaned.join("\n") : null;
+  } else if (typeof inner.rekomendasi === "string" && inner.rekomendasi.trim()) {
+    rekomendasi = stripHtmlToText(inner.rekomendasi) || null;
+  }
+
   let kerentanan: string | null = null;
   if (Array.isArray(lap.tingkat_kerentanan) && lap.tingkat_kerentanan.length > 0) {
     const joined = lap.tingkat_kerentanan
@@ -1056,19 +1082,12 @@ export function normalizeGerakanTanahDetail(
   }
   if (!kerentanan) {
     kerentanan =
-      extractDeterministicKerentanan(rawDeskHtml) ??
+      pickMoreSpecificKerentanan(
+        extractDeterministicKerentanan(rekomendasi),
+        extractDeterministicKerentanan(rawDeskHtml),
+      ) ??
       extractDeterministicKerentanan(listMeta?.kerentanan) ??
       null;
-  }
-
-  let rekomendasi: string | null = null;
-  if (Array.isArray(inner.rekomendasi) && inner.rekomendasi.length > 0) {
-    const cleaned = inner.rekomendasi
-      .map((r) => stripHtmlToText(String(r)))
-      .filter(Boolean);
-    rekomendasi = cleaned.length > 0 ? cleaned.join("\n") : null;
-  } else if (typeof inner.rekomendasi === "string" && inner.rekomendasi.trim()) {
-    rekomendasi = stripHtmlToText(inner.rekomendasi) || null;
   }
 
   const rawFoto =

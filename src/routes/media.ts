@@ -40,36 +40,50 @@ function isShortTtlMediaUrl(url: URL): boolean {
   );
 }
 
-function verifyImageMagicBytes(buf: Buffer, mime: string): boolean {
-  if (buf.length < 4) return false;
-  if (mime === "image/jpeg") {
-    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+/**
+ * Mendeteksi tipe gambar raster asli dari magic bytes biner (JPEG/PNG/GIF/WebP).
+ * Beberapa foto VAR MAGMA disimpan berekstensi `.png` (Content-Type: image/png)
+ * namun isi biner aslinya adalah JPEG (FF D8 FF). Dengan mendeteksi MIME dari
+ * magic bytes lalu mengirim Content-Type asli + X-Content-Type-Options: nosniff,
+ * foto sah tetap tampil sementara berkas non-gambar (HTML/SVG/rusak) tetap ditolak 400.
+ */
+function detectRasterImageMime(buf: Buffer): string | null {
+  if (buf.length < 4) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return "image/jpeg";
   }
-  if (mime === "image/png") {
-    return (
-      buf.length >= 8 &&
-      buf[0] === 0x89 &&
-      buf[1] === 0x50 &&
-      buf[2] === 0x4e &&
-      buf[3] === 0x47
-    );
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return "image/png";
   }
-  if (mime === "image/gif") {
-    return (
-      buf[0] === 0x47 &&
-      buf[1] === 0x49 &&
-      buf[2] === 0x46 &&
-      buf[3] === 0x38
-    );
+  if (
+    buf.length >= 6 &&
+    buf[0] === 0x47 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x38 &&
+    (buf[4] === 0x37 || buf[4] === 0x39) &&
+    buf[5] === 0x61
+  ) {
+    return "image/gif";
   }
-  if (mime === "image/webp") {
-    return (
-      buf.length >= 12 &&
-      buf.subarray(0, 4).toString("ascii") === "RIFF" &&
-      buf.subarray(8, 12).toString("ascii") === "WEBP"
-    );
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buf.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return "image/webp";
   }
-  return false;
+  return null;
 }
 
 export interface MediaProxyOptions {
@@ -244,18 +258,19 @@ export function registerMediaRoutes(
     }
 
     let body: Buffer = Buffer.concat(chunks);
-    if (!verifyImageMagicBytes(body, rawMime)) {
+    const detectedMime = detectRasterImageMime(body);
+    if (!detectedMime) {
       throw new AppError(
         400,
         "MASUKAN_TIDAK_SAH",
-        "Isi berkas gambar tidak cocok dengan tipe media yang dinyatakan.",
+        "Isi berkas gambar bukan format raster yang sah.",
       );
     }
 
     // Catatan FE #4: kecilkan gambar raster besar (> 250 KB, mis. peta gempa 2,5 MB PNG) ke JPEG <= 1200px (pure JS jimp, 100% portabel)
-    let servedMime = rawMime;
+    let servedMime = detectedMime;
     if (
-      (rawMime === "image/png" || rawMime === "image/jpeg") &&
+      (detectedMime === "image/png" || detectedMime === "image/jpeg") &&
       body.length > OPTIMIZE_THRESHOLD_BYTES
     ) {
       try {

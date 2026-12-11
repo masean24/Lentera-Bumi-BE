@@ -135,7 +135,7 @@ Templat reverse proxy HTTPS tersedia di [`Caddyfile`](Caddyfile).
 ```bash
 npm run typecheck      # Pengecekan tipe TypeScript ketat (exit 0)
 npm run build          # Kompilasi produksi ke dist/ (exit 0)
-npm test               # Vitest: 6 suite, 21 skenario (100% 18 JSON Schema Ajv2020, v0.3, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge)
+npm test               # Vitest: 6 suite, 24 skenario (100% 18 JSON Schema Ajv2020, v0.3, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge)
 npm audit --omit=dev   # Audit dependensi produksi: found 0 vulnerabilities (0 High/Critical)
 ```
 

@@ -239,7 +239,10 @@ export function registerHazardRoutes(app: FastifyInstance, service: MagmaService
     let item = pag.items.map((row) =>
       normalizeGerakanTanahListItem(row, service.appConfig.magmaImageHosts),
     );
-    service.rememberGroundMovementItems(item);
+    await service.enrichGroundMovementKerentanan(item, {
+      allowUpstreamFetch: halaman <= 2,
+      maxUpstreamFetches: 15,
+    });
 
     if (clientKabFilter) {
       const exact = item.filter((g) =>
@@ -276,7 +279,7 @@ export function registerHazardRoutes(app: FastifyInstance, service: MagmaService
         {},
         {
           cacheKey: `v2:gm:detail:${parsed.data.id}`,
-          ttlMs: 30 * MINUTE, // RISET T4 / Quirk #11: minimal 30 menit agar tidak menaikkan hit MAGMA
+          ttlMs: 6 * HOUR, // RISET T4 / Quirk #11 (>= 30 mnt) & KONTRAK §5 (6 jam) — berbagi cache dengan list enrichment
           staleThresholdMs: 6 * HOUR,
           tautanSumber: "https://magma.esdm.go.id/v1/gerakan-tanah/tanggapan-kejadian",
         },

@@ -158,6 +158,7 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
       req.socket.remoteAddress,
       req.headers["x-forwarded-for"],
       proxySecretVerified,
+      req.headers["x-client-ip"],
     );
     const policy = getBucketPolicy(pathname, options.rateLimitOverrides);
     const check = rateLimiter.check(policy.bucket, clientIp, policy.limit, policy.windowMs);

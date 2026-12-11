@@ -462,10 +462,32 @@ describe("Kontrol Keamanan Wajib (Audit 7% & Aturan MAGMA)", () => {
       },
     });
     expect(b1.statusCode).toBe(200);
+
+    // X-Client-IP diprioritaskan saat secret cocok meski Cloudflare/Traefik menambah IP server FE di X-Forwarded-For
+    const c1 = await ctx.app.inject({
+      method: "GET",
+      url: "/api/wilayah/provinsi",
+      headers: {
+        "x-internal-proxy-secret": secret,
+        "x-client-ip": "198.51.100.55",
+        "x-forwarded-for": "198.51.100.55, 203.0.113.20",
+      },
+    });
+    expect(c1.statusCode).toBe(200);
+    const c2 = await ctx.app.inject({
+      method: "GET",
+      url: "/api/wilayah/provinsi",
+      headers: {
+        "x-internal-proxy-secret": secret,
+        "x-client-ip": "198.51.100.55",
+        "x-forwarded-for": "198.51.100.55, 203.0.113.99",
+      },
+    });
+    expect(c2.statusCode).toBe(429);
   });
 
-  it("13. Catatan FE #3 & #4: verifyImageExists mengembalikan false pada 404 & proxy mengecilkan PNG besar >250KB ke JPEG <=1200px", async () => {
-    // Uji HEAD 404 -> false
+  it("13. Catatan FE: verifyImageExists tolak 404/HTML soft-404, proxy koreksi ekstensi .png berisi JPEG asli, & kompres PNG besar", async () => {
+    // Uji HEAD 404 & soft-404 HTML -> false
     const repo = new SqliteRepository(":memory:");
     await repo.init();
     cleanups.push(() => repo.close());
@@ -482,10 +504,25 @@ describe("Kontrol Keamanan Wajib (Audit 7% & Aturan MAGMA)", () => {
       logger: { info() {}, warn() {}, error() {} },
       headFetchImpl: async (input) => {
         const u = String(input);
-        return new Response(null, { status: u.includes("missing") ? 404 : 200 });
+        if (u.includes("missing")) return new Response(null, { status: 404 });
+        if (u.includes("soft404")) {
+          return new Response(null, { status: 200, headers: { "content-type": "text/html" } });
+        }
+        if (u.includes("empty")) {
+          return new Response(null, {
+            status: 200,
+            headers: { "content-type": "image/png", "content-length": "0" },
+          });
+        }
+        return new Response(null, {
+          status: 200,
+          headers: { "content-type": "image/png", "content-length": "74758" },
+        });
       },
     });
     expect(await svc.verifyImageExists("https://magma.vsi.esdm.go.id/img/missing.png")).toBe(false);
+    expect(await svc.verifyImageExists("https://magma.vsi.esdm.go.id/img/soft404.png")).toBe(false);
+    expect(await svc.verifyImageExists("https://magma.vsi.esdm.go.id/img/empty.png")).toBe(false);
     expect(await svc.verifyImageExists("https://magma.vsi.esdm.go.id/img/ok.png")).toBe(true);
 
     // Uji kompresi PNG besar (> 250 KB, < 5 MB, lebar 1600 px) -> JPEG lebar <= 1200 px + ETag 304
@@ -500,17 +537,52 @@ describe("Kontrol Keamanan Wajib (Audit 7% & Aturan MAGMA)", () => {
     expect(bigPng.length).toBeGreaterThan(250 * 1024);
     expect(bigPng.length).toBeLessThan(5 * 1024 * 1024);
 
+    const jpegMagic = Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+    ]);
+
     const ctx = await createTestApp({
-      mediaFetchImpl: async () =>
-        new Response(new Uint8Array(bigPng), {
+      mediaFetchImpl: async (input) => {
+        const u = String(input);
+        if (u.includes("MER202612102400.png")) {
+          // Quirk MAGMA nyata: URL .png dengan Content-Type image/png tetapi biner JPEG asli
+          return new Response(new Uint8Array(jpegMagic), {
+            status: 200,
+            headers: { "content-type": "image/png" },
+          });
+        }
+        if (u.includes("fake-html.png")) {
+          // Halaman galat HTML menyamar sebagai image/png -> tetap wajib ditolak 400!
+          return new Response("<html>404</html>", {
+            status: 200,
+            headers: { "content-type": "image/png" },
+          });
+        }
+        return new Response(new Uint8Array(bigPng), {
           status: 200,
           headers: { "content-type": "image/png" },
-        }),
+        });
+      },
     });
     cleanups.push(async () => {
       await ctx.app.close();
       await ctx.repo.close();
     });
+
+    // Foto MAGMA .png yang isinya JPEG sah -> lolos 200 dengan Content-Type asli image/jpeg!
+    const merJpegAsPng = await ctx.app.inject({
+      method: "GET",
+      url: `/api/gambar?u=${encodeURIComponent("https://magma.vsi.esdm.go.id/img/ga/MER/MER202612102400.png")}`,
+    });
+    expect(merJpegAsPng.statusCode).toBe(200);
+    expect(merJpegAsPng.headers["content-type"]).toBe("image/jpeg");
+
+    // HTML yang menyamar sebagai image/png -> tetap ditolak 400!
+    const fakeHtml = await ctx.app.inject({
+      method: "GET",
+      url: `/api/gambar?u=${encodeURIComponent("https://magma.vsi.esdm.go.id/img/fake-html.png")}`,
+    });
+    expect(fakeHtml.statusCode).toBe(400);
 
     const imgUrl = `/api/gambar?u=${encodeURIComponent("https://vsi.esdm.go.id/gempa/peta-besar.png")}`;
     const resImg = await ctx.app.inject({ method: "GET", url: imgUrl });
