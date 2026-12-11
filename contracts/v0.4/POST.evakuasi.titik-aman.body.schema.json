@@ -1,0 +1,29 @@
+{
+  "title": "POST.evakuasi.titik-aman.body",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "lat": {
+      "type": "number",
+      "minimum": -11.5,
+      "maximum": 6.5
+    },
+    "lng": {
+      "type": "number",
+      "minimum": 94.5,
+      "maximum": 141.5
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "kendaraan",
+        "jalan-kaki"
+      ]
+    }
+  },
+  "required": [
+    "lat",
+    "lng"
+  ],
+  "additionalProperties": false
+}

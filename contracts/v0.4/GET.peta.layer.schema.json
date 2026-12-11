@@ -1,0 +1,138 @@
+{
+  "title": "GET.peta.layer",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "data": {
+      "type": "object",
+      "properties": {
+        "versiWms": {
+          "type": "string",
+          "const": "1.1.1"
+        },
+        "srs": {
+          "type": "string",
+          "const": "EPSG:3857"
+        },
+        "modeDisarankan": {
+          "type": "string",
+          "const": "direct-leaflet-getmap"
+        },
+        "layer": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "enum": [
+                  "krb-gunung-api",
+                  "rekomendasi-gunung-api",
+                  "zkgt",
+                  "krb-gempa",
+                  "krb-tsunami",
+                  "potensi-tsunami",
+                  "prakiraan-gerakan-tanah"
+                ]
+              },
+              "namaLayer": {
+                "type": "string",
+                "pattern": "^pmbgi:[A-Za-z0-9_]+$"
+              },
+              "judul": {
+                "type": "string"
+              },
+              "kategori": {
+                "type": "string",
+                "enum": [
+                  "gunung-api",
+                  "gerakan-tanah",
+                  "gempa",
+                  "tsunami"
+                ]
+              },
+              "ringkasan": {
+                "type": "string"
+              },
+              "wmsUrlPublik": {
+                "type": "string",
+                "const": "https://vsi.esdm.go.id/data/api/public/geohazard/map-layer/wms"
+              },
+              "wmsUrlProxy": {
+                "type": "string",
+                "const": "/api/peta/wms"
+              },
+              "legendaUrl": {
+                "type": "string",
+                "format": "starts_with",
+                "pattern": "^\\/api\\/peta\\/wms\\?.*"
+              },
+              "defaultAktif": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "namaLayer",
+              "judul",
+              "kategori",
+              "ringkasan",
+              "wmsUrlPublik",
+              "wmsUrlProxy",
+              "legendaUrl",
+              "defaultAktif"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "versiWms",
+        "srs",
+        "modeDisarankan",
+        "layer"
+      ],
+      "additionalProperties": false
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "sumber": {
+          "type": "string",
+          "const": "MAGMA Indonesia, PVMBG"
+        },
+        "diperbaruiSumber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diambil": {
+          "type": "string"
+        },
+        "basi": {
+          "type": "boolean"
+        },
+        "tautanSumber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sumber",
+        "diperbaruiSumber",
+        "diambil",
+        "basi",
+        "tautanSumber"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "data",
+    "meta"
+  ],
+  "additionalProperties": false
+}

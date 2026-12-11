@@ -5,9 +5,11 @@ import type { StorageRepository } from "./db/repository.js";
 import { type FetchLike, MagmaClient } from "./magma/client.js";
 import { MagmaService } from "./magma/service.js";
 import { registerAreaRoutes } from "./routes/area.js";
+import { registerEvakuasiRoutes } from "./routes/evakuasi.js";
 import { registerHazardRoutes } from "./routes/hazard.js";
 import { registerLocationRoutes } from "./routes/location.js";
 import { registerMediaRoutes } from "./routes/media.js";
+import { registerPetaRoutes } from "./routes/peta.js";
 import { registerPushRoutes } from "./routes/push.js";
 import { registerV3Routes } from "./routes/v3.js";
 import { registerVolcanoRoutes } from "./routes/volcano.js";
@@ -27,6 +29,8 @@ export interface BuildAppOptions {
   repo: StorageRepository;
   fetchImpl?: FetchLike;
   mediaFetchImpl?: FetchLike;
+  wmsFetchImpl?: FetchLike;
+  evakuasiFetchImpl?: FetchLike;
   dnsLookup?: DnsLookupFn;
   sendPush?: WebPushSender;
   rateLimiter?: IpRateLimiter;
@@ -54,6 +58,13 @@ function getBucketPolicy(
     return {
       bucket: "cek-lokasi",
       limit: overrides?.locationPerMin ?? 30,
+      windowMs: 60_000,
+    };
+  }
+  if (urlPath === "/api/evakuasi/titik-aman") {
+    return {
+      bucket: "evakuasi",
+      limit: overrides?.locationPerMin ?? 20,
       windowMs: 60_000,
     };
   }
@@ -198,7 +209,7 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
     sendPush: options.sendPush,
   });
 
-  // Registrasi seluruh rute v0.2.1 (Tahap 1, 2, 3) & aditif v0.3
+  // Registrasi seluruh rute v0.2.1 (Tahap 1, 2, 3), aditif v0.3, & v0.4 (WMS & Evakuasi)
   registerVolcanoRoutes(app, service);
   registerAreaRoutes(app, service);
   registerLocationRoutes(app, service);
@@ -210,6 +221,10 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
   });
   registerPushRoutes(app, service, { dnsLookup: options.dnsLookup });
   registerV3Routes(app, service);
+  registerPetaRoutes(app, service, { wmsFetchImpl: options.wmsFetchImpl });
+  registerEvakuasiRoutes(app, service, {
+    externalFetchImpl: options.evakuasiFetchImpl,
+  });
 
   // 404 terstandarisasi sesuai respons-gagal.schema.json
   app.setNotFoundHandler((_req, reply) => {

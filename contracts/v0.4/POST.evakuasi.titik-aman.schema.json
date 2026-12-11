@@ -1,0 +1,333 @@
+{
+  "title": "POST.evakuasi.titik-aman",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "data": {
+      "type": "object",
+      "properties": {
+        "asalDalamZonaBahaya": {
+          "type": "boolean"
+        },
+        "bahayaAsal": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "arahAbuAktif": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "gunung": {
+                  "type": "string"
+                },
+                "arah": {
+                  "type": "string"
+                },
+                "kodeWarnaPenerbangan": {
+                  "type": "string",
+                  "enum": [
+                    "GREEN",
+                    "YELLOW",
+                    "ORANGE",
+                    "RED"
+                  ]
+                },
+                "terbit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "gunung",
+                "arah",
+                "kodeWarnaPenerbangan",
+                "terbit"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sektorAman": {
+          "type": "object",
+          "properties": {
+            "arahUtama": {
+              "type": "string"
+            },
+            "derajat": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 360
+            },
+            "alasan": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "arahUtama",
+            "derajat",
+            "alasan"
+          ],
+          "additionalProperties": false
+        },
+        "tujuanUtama": {
+          "type": "object",
+          "properties": {
+            "nama": {
+              "type": "string"
+            },
+            "jenis": {
+              "type": "string",
+              "enum": [
+                "lapangan",
+                "balai-desa",
+                "sekolah",
+                "fasilitas-kesehatan",
+                "tempat-ibadah",
+                "titik-luar-zona"
+              ]
+            },
+            "titik": {
+              "type": "object",
+              "properties": {
+                "lat": {
+                  "type": "number",
+                  "minimum": -11.5,
+                  "maximum": 6.5
+                },
+                "lng": {
+                  "type": "number",
+                  "minimum": 94.5,
+                  "maximum": 141.5
+                }
+              },
+              "required": [
+                "lat",
+                "lng"
+              ],
+              "additionalProperties": false
+            },
+            "jarakGarisLurusKm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "arahKompas": {
+              "type": "string"
+            },
+            "derajatKompas": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 360
+            },
+            "terverifikasiAmanMagma": {
+              "type": "boolean"
+            },
+            "ringkasanZonaTujuan": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "nama",
+            "jenis",
+            "titik",
+            "jarakGarisLurusKm",
+            "arahKompas",
+            "derajatKompas",
+            "terverifikasiAmanMagma",
+            "ringkasanZonaTujuan"
+          ],
+          "additionalProperties": false
+        },
+        "ruteUtama": {
+          "type": "object",
+          "properties": {
+            "sumberRouting": {
+              "type": "string",
+              "enum": [
+                "OSRM (OpenStreetMap)",
+                "garis-kompas"
+              ]
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "kendaraan",
+                "jalan-kaki"
+              ]
+            },
+            "jarakKm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "estimasiMenit": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "geometri": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "required": [
+            "sumberRouting",
+            "mode",
+            "jarakKm",
+            "estimasiMenit",
+            "geometri"
+          ],
+          "additionalProperties": false
+        },
+        "alternatif": {
+          "maxItems": 2,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "nama": {
+                "type": "string"
+              },
+              "jenis": {
+                "type": "string",
+                "enum": [
+                  "lapangan",
+                  "balai-desa",
+                  "sekolah",
+                  "fasilitas-kesehatan",
+                  "tempat-ibadah",
+                  "titik-luar-zona"
+                ]
+              },
+              "titik": {
+                "type": "object",
+                "properties": {
+                  "lat": {
+                    "type": "number",
+                    "minimum": -11.5,
+                    "maximum": 6.5
+                  },
+                  "lng": {
+                    "type": "number",
+                    "minimum": 94.5,
+                    "maximum": 141.5
+                  }
+                },
+                "required": [
+                  "lat",
+                  "lng"
+                ],
+                "additionalProperties": false
+              },
+              "jarakGarisLurusKm": {
+                "type": "number",
+                "minimum": 0
+              },
+              "arahKompas": {
+                "type": "string"
+              },
+              "derajatKompas": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 360
+              },
+              "terverifikasiAmanMagma": {
+                "type": "boolean"
+              },
+              "ringkasanZonaTujuan": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "nama",
+              "jenis",
+              "titik",
+              "jarakGarisLurusKm",
+              "arahKompas",
+              "derajatKompas",
+              "terverifikasiAmanMagma",
+              "ringkasanZonaTujuan"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "peringatan": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "asalDalamZonaBahaya",
+        "bahayaAsal",
+        "arahAbuAktif",
+        "sektorAman",
+        "tujuanUtama",
+        "ruteUtama",
+        "alternatif",
+        "peringatan"
+      ],
+      "additionalProperties": false
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "sumber": {
+          "type": "string",
+          "const": "MAGMA Indonesia, PVMBG"
+        },
+        "diperbaruiSumber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diambil": {
+          "type": "string"
+        },
+        "basi": {
+          "type": "boolean"
+        },
+        "tautanSumber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sumber",
+        "diperbaruiSumber",
+        "diambil",
+        "basi",
+        "tautanSumber"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "data",
+    "meta"
+  ],
+  "additionalProperties": false
+}

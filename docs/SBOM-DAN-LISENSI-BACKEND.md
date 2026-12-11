@@ -53,7 +53,9 @@
 
 ---
 
-## 5. Sumber Data Resmi
+## 5. Sumber Data Resmi & Layanan Terbuka Pendukung
 
-- **MAGMA Indonesia — Pusat Vulkanologi dan Mitigasi Bencana Geologi (PVMBG), Badan Geologi, Kementerian ESDM** (`https://magma.esdm.go.id`, API `https://vsi.esdm.go.id/data`).
-- Seluruh tampilan data menyertakan atribusi literal `"MAGMA Indonesia, PVMBG"`, waktu pembaruan sumber, penanda `meta.basi`, serta keterangan bahwa Lentera Bumi **bukan kanal peringatan resmi PVMBG**.
+- **MAGMA Indonesia — Pusat Vulkanologi dan Mitigasi Bencana Geologi (PVMBG), Badan Geologi, Kementerian ESDM** (`https://magma.esdm.go.id`, API `https://vsi.esdm.go.id/data`, termasuk WMS publik `pmbgi:*` dan CAP v1.2 XML).
+  - Seluruh tampilan data menyertakan atribusi literal `"MAGMA Indonesia, PVMBG"`, waktu pembaruan sumber, penanda `meta.basi`, serta keterangan bahwa Lentera Bumi **bukan kanal peringatan resmi PVMBG**.
+- **OpenStreetMap & Overpass API** (`https://www.openstreetmap.org`, `https://overpass-api.de`, lisensi data **ODbL-1.0** / perangkat lunak **AGPL-3.0** hanya sebagai layanan HTTP eksternal opsional yang dapat diganti lewat `OVERPASS_BASE_URL`) — dipakai opsional untuk menemukan ruang terbuka/fasilitas umum kandidat titik kumpul aman.
+- **OSRM — Open Source Routing Machine** (`https://project-osrm.org`, lisensi **BSD-2-Clause**, dapat di-self-host sendiri oleh PVMBG lewat variabel lingkungan `OSRM_BASE_URL`, dengan fallback otomatis `garis-kompas` tanpa dependensi eksternal) — dipakai pada `POST /api/evakuasi/titik-aman` untuk menghitung rute jalan menjauhi zona bahaya tercatat PVMBG.

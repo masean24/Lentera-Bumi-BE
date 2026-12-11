@@ -1,7 +1,7 @@
 # Kontrak API internal — Lentera Bumi
 
 > Kesepakatan antara **frontend** (halaman dan komponen) dan **backend** (proxy MAGMA, cache, push) di dua repo terpisah.
-> Versi 0.2.3, 10 Desember 2026. Perubahan kontrak harus disepakati kedua pihak, lalu dicatat di Riwayat di akhir dokumen.
+> Versi 0.3, 11 Desember 2026. Perubahan kontrak harus disepakati kedua pihak, lalu dicatat di Riwayat di akhir dokumen.
 > Rujukan: dokumen kebutuhan produk internal (R1–R13), MAGMA Open API v2.
 
 ## 1. Repo, alur, dan kepemilikan
@@ -14,11 +14,11 @@
 Alur permintaan:
 
 ```
-Browser / PWA ──> https://<frontend>/api/...  ──(Next.js rewrites)──> BACKEND_URL/api/...  ──> MAGMA
+Browser / PWA ──> https://<frontend>/api/...  ──(proxy Next.js)──> BACKEND_URL/api/...  ──> MAGMA
 ```
 
 Aturan:
-- Frontend hanya memanggil `/api/*` di origin-nya sendiri, dan Next.js meneruskannya ke `BACKEND_URL` (`next.config.ts`). Tidak perlu CORS, dan alamat backend tidak muncul di kode klien. Backend cukup bisa dijangkau dari server frontend.
+- Frontend hanya memanggil `/api/*` di origin-nya sendiri, dan proxy di server Next.js meneruskannya ke `BACKEND_URL` (`src/app/api/[...path]/route.ts`) dengan header `X-Internal-Proxy-Secret` dan `X-Client-IP`. Tidak perlu CORS, dan alamat backend tidak muncul di kode klien. Backend cukup bisa dijangkau dari server frontend.
 - Path endpoint di backend sama persis dengan dokumen ini, termasuk awalan `/api`.
 - **Kontrak:** sumber kebenaran adalah dokumen ini dan skema Zod di `src/kontrak` repo frontend. Versi yang bisa dipakai bahasa apa pun ada di `docs/kontrak/*.schema.json` (JSON Schema 2020-12, dibuat dengan `npm run kontrak:ekspor`). Backend memvalidasi respons terhadap skema itu, misalnya di tes. Setiap perubahan: ubah dokumen dan skema, ekspor ulang, catat di Riwayat, kabari backend.
 - **IP warga:** karena lewat proxy, backend melihat IP server frontend. Untuk rate limit per IP, backend membaca `X-Forwarded-For` dan hanya memercayainya bila permintaan datang dari server frontend. Next.js meneruskan header ini apa adanya tetapi tidak mengisinya sendiri (sudah diuji 10 Des 2026). Karena itu, di depan frontend harus ada reverse proxy HTTPS (mis. Caddy atau nginx) yang **menimpa** `X-Forwarded-For` dengan IP asli warga. Tanpa itu, warga bisa memalsukan header ini untuk menghindari rate limit.
@@ -159,6 +159,52 @@ type GunungApiDetail = GunungApiRingkas & {
 ```
 
 Penting untuk frontend: `kodeWarnaPenerbangan` (VONA) adalah kode penerbangan, terpisah dari `level`. Keduanya tidak boleh ditampilkan dengan gaya yang sama.
+
+**`GET /api/gunung-api/{kode}/tren-gempa?hari=30`** → `Respons<TrenGempa>` (v0.3)
+
+Sumber: laporan harian (VAR) gunung itu selama `hari` terakhir. `hari` 1–90, default 30; di luar itu `400 MASUKAN_TIDAK_SAH`.
+
+```ts
+type JumlahHarian = {
+  tanggal: string;              // "2026-12-07"
+  guguran: number;              // bilangan bulat ≥ 0
+  hembusan: number;
+  vulkanikDangkal: number;
+  vulkanikDalam: number;
+  tektonikLokal: number;
+};
+
+type TrenGempa = {
+  kode: string;
+  nama: string;
+  hari: number;
+  posPengamatan: { stasiun: string[]; pelapor: string[] };
+  riwayatStatus: {
+    berlakuSejak: string | null;
+    statusSaatIni: Level;
+    transisi: { tanggal: string; level: Level }[];   // urut dari yang terlama
+  };
+  jumlahGuguranPerHari: JumlahHarian[];               // urut dari yang terlama; boleh kosong
+  rekomendasiHtml: string | null;                     // sudah disanitasi
+  poligonCapVen: null | { type: "Polygon"; coordinates: number[][][] };  // GeoJSON CAP VEN
+};
+```
+
+Angka per hari adalah **jumlah kejadian tercatat**, bukan tingkat bahaya. Frontend menampilkannya apa adanya tanpa tren, rata-rata, atau prakiraan. Nama `pelapor` tidak ditampilkan.
+
+**`GET /api/gunung-api/{kode}/kamera`** → `Respons<Kamera[]>` (v0.3)
+
+```ts
+type Kamera = {
+  id: string;                   // mis. "SMR:GLD1:CCTV:0"
+  stasiun: string;              // mis. "GLD1"
+  sensor: string;               // "CCTV" | "IRCAM" | "THERMAL"
+  diambil: string;              // ISO 8601
+  gambar: string;               // lewat proxy gambar §3.6
+};
+```
+
+Gunung tanpa kamera membalas `data: []`. Frontend tidak menampilkan bagian kamera bila daftarnya kosong. Kode gunung tak dikenal → `404 TIDAK_DITEMUKAN`.
 
 ### 3.2 Gempa bumi
 
@@ -314,6 +360,103 @@ type PesanPush = {
 };
 ```
 
+### 3.8 Statistik dan mawar abu (v0.3)
+
+**`GET /api/statistik?periode=7`** → `Respons<Statistik>` (periode 1–365 hari, cache 1 jam)
+
+**`GET /api/gunung-api/{kode}/mawar-abu`** → `Respons<MawarAbu>` (VONA satu tahun terakhir, cache 24 jam)
+
+```ts
+type Statistik = { periodeHari: number; var: number; ven: number; vona: number };
+
+type MawarAbu = {
+  kode: string; nama: string;
+  periodeMulai: string; periodeSelesai: string;   // "2025-12-11", UTC
+  totalVona: number;
+  distribusiArah: { arah: string; jumlah: number }[];   // 8 mata angin atau "Tidak Tercatat"
+  distribusiWarna: { warna: "GREEN" | "YELLOW" | "ORANGE" | "RED"; jumlah: number }[];
+};
+```
+
+Mawar abu adalah catatan sejarah. Frontend menyebutnya "arah sebaran abu tercatat", tidak pernah sebagai prakiraan arah abu berikutnya.
+
+### 3.9 Peta zona resmi PVMBG (v0.4)
+
+**`GET /api/peta/layer`** → `Respons<DaftarLayerWms>`
+
+Tujuh lapisan WMS resmi di workspace `pmbgi` (dikonfirmasi panitia, 11 Des 2026): `KRB_GA_2023_KSP`, `ga_rek`, `zkgt_indonesia`, `krb_gempa_bumi_indonesia`, `krb_tsunami_indonesia`, `peta_potensi_tsunami_indonesia`, dan `prakiraan_{tahun}_{bulan}` (bulan tanpa nol di depan).
+
+```ts
+type InfoLayerWms = {
+  id: "krb-gunung-api" | "rekomendasi-gunung-api" | "zkgt" | "krb-gempa" | "krb-tsunami" | "potensi-tsunami" | "prakiraan-gerakan-tanah";
+  namaLayer: string;          // "pmbgi:..." persis nama GeoServer
+  judul: string;
+  kategori: "gunung-api" | "gerakan-tanah" | "gempa" | "tsunami";
+  ringkasan: string;          // satu kalimat bahasa warga
+  wmsUrlPublik: "https://vsi.esdm.go.id/data/api/public/geohazard/map-layer/wms";
+  wmsUrlProxy: "/api/peta/wms";
+  legendaUrl: string;         // "/api/peta/wms?request=GetLegendGraphic&layer=pmbgi:..."
+  defaultAktif: boolean;
+};
+
+type DaftarLayerWms = {
+  versiWms: "1.1.1"; srs: "EPSG:3857";
+  modeDisarankan: "direct-leaflet-getmap";
+  layer: InfoLayerWms[];
+};
+```
+
+**`GET /api/peta/wms?request=GetLegendGraphic&layer=pmbgi:...`** → `image/png`, cache 24 jam di backend. Backend menolak `GetCapabilities`, layer tanpa workspace, dan layer di luar tujuh lapisan di atas.
+
+Cara frontend memakainya:
+
+- **Ubin `GetMap` diambil langsung oleh Leaflet dari `wmsUrlPublik`** (disetujui panitia), supaya beban ubin tersebar ke IP warga dan IP server tidak berisiko diblokir CSIRT ESDM. Host itu hanya ditambahkan ke `img-src` CSP; `connect-src` tetap `'self'`.
+- Opsi hemat permintaan: `updateWhenIdle: true`, `updateWhenZooming: false`, `keepBuffer: 1`, `tiled: true`, `minZoom: 6`.
+- Bila `GET /api/peta/layer` gagal, frontend memakai daftar yang sama di `src/klien/lapisan-wms.ts`. Bila ubin prakiraan bulan berjalan terus gagal, frontend mundur satu bulan dan menyebutnya.
+- **Inspeksi titik memakai `POST /api/cek-lokasi`, bukan `GetFeatureInfo`.** `GetFeatureInfo` membawa koordinat di query string, sedangkan koordinat titik peta tidak boleh masuk URL (PRD R4).
+
+### 3.10 Jalur ke titik aman (v0.4)
+
+**`POST /api/evakuasi/titik-aman`** → `Respons<HasilTitikAman>`
+
+Koordinat hanya di body. Backend menjawab dengan `Cache-Control: no-store` dan tidak menyimpan, mencatat, atau meng-cache koordinat, sama seperti `POST /api/cek-lokasi`. Fitur ini disetujui panitia sebagai data baru yang tidak mengubah makna zona bahaya; isinya bukan prakiraan.
+
+```ts
+type PermintaanTitikAman = { lat: number; lng: number; mode?: "kendaraan" | "jalan-kaki" };  // default "kendaraan"
+
+type TitikAmanKandidat = {
+  nama: string;
+  jenis: "lapangan" | "balai-desa" | "sekolah" | "fasilitas-kesehatan" | "tempat-ibadah" | "titik-luar-zona";
+  titik: { lat: number; lng: number };
+  jarakGarisLurusKm: number;
+  arahKompas: string;              // "Tenggara"
+  derajatKompas: number;           // 0..359 dari utara
+  terverifikasiAmanMagma: boolean; // tujuan sudah dicek ulang ke my-location MAGMA
+  ringkasanZonaTujuan: string;
+};
+
+type RuteEvakuasi = {
+  sumberRouting: "OSRM (OpenStreetMap)" | "garis-kompas";
+  mode: "kendaraan" | "jalan-kaki";
+  jarakKm: number;
+  estimasiMenit: number | null;
+  geometri: [number, number][];    // [lng, lat]
+};
+
+type HasilTitikAman = {
+  asalDalamZonaBahaya: boolean;
+  bahayaAsal: string[];            // salinan status resmi di titik asal
+  arahAbuAktif: null | { gunung: string; arah: string; kodeWarnaPenerbangan: "GREEN" | "YELLOW" | "ORANGE" | "RED"; terbit: string };
+  sektorAman: { arahUtama: string; derajat: number; alasan: string };
+  tujuanUtama: TitikAmanKandidat;
+  ruteUtama: RuteEvakuasi;
+  alternatif: TitikAmanKandidat[]; // maks. 2
+  peringatan: string;              // wajib ditampilkan: bukan jalur evakuasi resmi BPBD/BNPB
+};
+```
+
+Frontend menampilkan `peringatan` apa adanya, sumber rute (OSRM dan data jalan OpenStreetMap, ODbL), dan atribusi MAGMA. Kartu Siaga Keluarga yang dibuat dari hasil ini tidak memuat koordinat.
+
 ## 4. Hal yang diurus frontend (tidak dikirim backend)
 
 - Teks penjelasan warga ("Apa artinya", langkah siaga). Teks ini statis dan bukan data MAGMA.
@@ -349,3 +492,6 @@ Service worker juga menilai kesegaran di sisi klien saat offline, memakai `meta.
 | 0.2.1 | 10 Des 2026 | Hasil diskusi dengan backend: `?dekat=` dihapus (jarak dihitung di klien), cache helicorder maks. 3 menit. JSON Schema tidak berubah. |
 | 0.2.2 | 10 Des 2026 | Basis data memakai PostgreSQL di Supabase, hanya sebagai PostgreSQL. Endpoint dan JSON Schema tidak berubah. |
 | 0.2.3 | 10 Des 2026 | Hasil uji dengan data asli: `kerentanan` gerakan tanah ditegaskan berisi tingkat singkat dari sumber atau `null`, bukan kutipan laporan. Bentuk field dan JSON Schema tidak berubah. |
+| 0.3 | 11 Des 2026 | Frontend mulai memakai dua endpoint tambahan backend: `GET /api/gunung-api/{kode}/tren-gempa` dan `GET /api/gunung-api/{kode}/kamera`. Dua JSON Schema baru. Endpoint v0.2 tidak berubah. |
+| 0.3.1 | 11 Des 2026 | Frontend memakai `GET /api/kabar-terbaru` (hanya `letusanTerbaru`), `GET /api/laporan-khusus` dan `GET /api/laporan-khusus/{route}` untuk Kabar bencana. Tiga JSON Schema baru; endpoint lain tidak berubah. |
+| 0.4 | 11 Des 2026 | Frontend memakai `GET /api/statistik` dan `GET /api/gunung-api/{kode}/mawar-abu` (v0.3, §3.8). Tiga endpoint baru: `GET /api/peta/layer`, `GET /api/peta/wms` (legenda), dan `POST /api/evakuasi/titik-aman` (§3.9–3.10). Lima JSON Schema baru. Endpoint lain tidak berubah. |

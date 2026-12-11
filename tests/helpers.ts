@@ -11,24 +11,25 @@ const Ajv2020 = Ajv2020Module.default ?? Ajv2020Module;
 const addFormats = addFormatsModule.default ?? addFormatsModule;
 
 export const CONTRACTS_DIR = path.resolve(process.cwd(), "contracts/v0.2.1");
+export const CONTRACTS_V04_DIR = path.resolve(process.cwd(), "contracts/v0.4");
 
-export function createContractValidator() {
+export function createContractValidator(dir: string = CONTRACTS_DIR) {
   const ajv = new Ajv2020({
     allErrors: true,
     strict: false,
   });
   addFormats(ajv);
-  // Catatan MASTER-PLAN §7.6: pesan-push.schema.json memakai format "starts_with" + pattern "^\\/.*"
+  // Catatan MASTER-PLAN §7.6: pesan-push & GET.peta.layer memakai format "starts_with" + pattern "^\\/.*"
   ajv.addFormat("starts_with", () => true);
 
   const schemaFiles = fs
-    .readdirSync(CONTRACTS_DIR)
+    .readdirSync(dir)
     .filter((f) => f.endsWith(".schema.json"))
     .sort();
 
   const validators = new Map<string, ReturnType<typeof ajv.compile>>();
   for (const file of schemaFiles) {
-    const raw = fs.readFileSync(path.join(CONTRACTS_DIR, file), "utf8");
+    const raw = fs.readFileSync(path.join(dir, file), "utf8");
     const schema = JSON.parse(raw) as Record<string, unknown>;
     validators.set(file, ajv.compile(schema));
   }
@@ -38,7 +39,7 @@ export function createContractValidator() {
     assertMatches(schemaFile: string, data: unknown): void {
       const validate = validators.get(schemaFile);
       if (!validate) {
-        throw new Error(`Schema ${schemaFile} tidak ditemukan di ${CONTRACTS_DIR}`);
+        throw new Error(`Schema ${schemaFile} tidak ditemukan di ${dir}`);
       }
       const ok = validate(data);
       if (!ok) {
@@ -88,6 +89,8 @@ export async function createTestApp(
     dnsLookup: overrides.dnsLookup ?? defaultPublicDnsMock,
     fetchImpl: overrides.fetchImpl,
     mediaFetchImpl: overrides.mediaFetchImpl,
+    wmsFetchImpl: overrides.wmsFetchImpl,
+    evakuasiFetchImpl: overrides.evakuasiFetchImpl,
     sendPush: overrides.sendPush,
     rateLimiter: overrides.rateLimiter,
     rateLimitOverrides: overrides.rateLimitOverrides,

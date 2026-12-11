@@ -372,6 +372,100 @@ export interface KesehatanData {
 }
 
 // ============================================================================
+// Tipe Aditif v0.4 (Peta Layer WMS Resmi pmbgi:* & Jalur ke Titik Aman)
+// ============================================================================
+
+export const WMS_PVMBG_URL =
+  "https://vsi.esdm.go.id/data/api/public/geohazard/map-layer/wms" as const;
+
+export type IdLayerWms =
+  | "krb-gunung-api"
+  | "rekomendasi-gunung-api"
+  | "zkgt"
+  | "krb-gempa"
+  | "krb-tsunami"
+  | "potensi-tsunami"
+  | "prakiraan-gerakan-tanah";
+
+export type KategoriLayerWms =
+  | "gunung-api"
+  | "gerakan-tanah"
+  | "gempa"
+  | "tsunami";
+
+export interface InfoLayerWms {
+  id: IdLayerWms;
+  namaLayer: string;
+  judul: string;
+  kategori: KategoriLayerWms;
+  ringkasan: string;
+  wmsUrlPublik: typeof WMS_PVMBG_URL;
+  wmsUrlProxy: "/api/peta/wms";
+  legendaUrl: string;
+  defaultAktif: boolean;
+}
+
+export interface DaftarLayerWms {
+  versiWms: "1.1.1";
+  srs: "EPSG:3857";
+  modeDisarankan: "direct-leaflet-getmap";
+  layer: InfoLayerWms[];
+}
+
+export type ModeRute = "kendaraan" | "jalan-kaki";
+
+export type JenisTitikAman =
+  | "lapangan"
+  | "balai-desa"
+  | "sekolah"
+  | "fasilitas-kesehatan"
+  | "tempat-ibadah"
+  | "titik-luar-zona";
+
+export interface TitikAmanKandidat {
+  nama: string;
+  jenis: JenisTitikAman;
+  titik: Titik;
+  jarakGarisLurusKm: number;
+  arahKompas: string;
+  derajatKompas: number;
+  terverifikasiAmanMagma: boolean;
+  ringkasanZonaTujuan: string;
+}
+
+export interface RuteEvakuasi {
+  sumberRouting: "OSRM (OpenStreetMap)" | "garis-kompas";
+  mode: ModeRute;
+  jarakKm: number;
+  estimasiMenit: number | null;
+  geometri: Array<[number, number]>;
+}
+
+export interface ArahAbuAktif {
+  gunung: string;
+  arah: string;
+  kodeWarnaPenerbangan: KodeWarnaPenerbangan;
+  terbit: string;
+}
+
+export interface SektorAman {
+  arahUtama: string;
+  derajat: number;
+  alasan: string;
+}
+
+export interface HasilTitikAman {
+  asalDalamZonaBahaya: boolean;
+  bahayaAsal: string[];
+  arahAbuAktif: ArahAbuAktif | null;
+  sektorAman: SektorAman;
+  tujuanUtama: TitikAmanKandidat;
+  ruteUtama: RuteEvakuasi;
+  alternatif: TitikAmanKandidat[];
+  peringatan: string;
+}
+
+// ============================================================================
 // Error terstruktur aplikasi
 // ============================================================================
 

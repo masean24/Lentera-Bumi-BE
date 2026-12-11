@@ -71,6 +71,14 @@ Warga di sekitar gunung api, zona rawan gerakan tanah, atau daerah rawan gempa m
 | `GET /api/statistik?periode=7` | `/api/v2/geohazard-dashboard/statistics` | Jumlah VAR/VEN/VONA tercatat |
 | `GET /api/kesehatan` | Internal server | Healthcheck layanan (tanpa rahasia/kredensial) |
 
+### C. Endpoint Aditif `v0.4` (Peta Layer WMS Resmi `pmbgi:*` & Jalur ke Titik Aman)
+
+| Endpoint Backend | Sumber Resmi / Layanan Open Source | Ringkasan & Kebijakan |
+| :--- | :--- | :--- |
+| `GET /api/peta/layer` | 7 layer resmi `pmbgi:*` WMS PVMBG (`0` kuota `/api/v2`) | Daftar 7 layer resmi (`KRB_GA_2023_KSP`, `ga_rek`, `zkgt_indonesia`, `krb_gempa_bumi_indonesia`, `krb_tsunami_indonesia`, `peta_potensi_tsunami_indonesia`, `prakiraan_{YYYY}_{M}` dengan fallback otomatis bulan lalu) |
+| `GET /api/peta/wms` | `/api/public/geohazard/map-layer/wms` (`GetLegendGraphic`) | Proxy legenda PNG ter-cache **24 jam** + `X-Diperbarui-Sumber` + `ETag`/`304`; menolak `GetCapabilities`, `GetMap`, `GetFeatureInfo`, dan layer di luar whitelist `pmbgi:*` |
+| `POST /api/evakuasi/titik-aman` | `/api/public/geohazard/my-location`, `/v2/volcano/vona/filter`, OSRM/Overpass (OSM, `OSRM_BASE_URL` self-hostable) | **Nol cache & nol log koordinat** (`Cache-Control: no-store`); hitung sektor aman menjauhi puncak/pantai & menghindari arah abu VONA aktif, verifikasi maks. 3 kandidat ke `my-location` secara berurutan, rute OSRM + fallback `garis-kompas`, serta disclaimer bukan jalur resmi BPBD/BNPB |
+
 ---
 
 ## 4. Stack Teknologi (100% Open Source)
@@ -135,7 +143,7 @@ Templat reverse proxy HTTPS tersedia di [`Caddyfile`](Caddyfile).
 ```bash
 npm run typecheck      # Pengecekan tipe TypeScript ketat (exit 0)
 npm run build          # Kompilasi produksi ke dist/ (exit 0)
-npm test               # Vitest: 6 suite, 24 skenario (100% 18 JSON Schema Ajv2020, v0.3, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge)
+npm test               # Vitest: 7 suite, 27 skenario (100% 18 JSON Schema v0.2.1 + 3 JSON Schema v0.4 Ajv2020, v0.3, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge)
 npm audit --omit=dev   # Audit dependensi produksi: found 0 vulnerabilities (0 High/Critical)
 ```
 
