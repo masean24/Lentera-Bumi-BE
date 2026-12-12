@@ -79,6 +79,9 @@ Warga di sekitar gunung api, zona rawan gerakan tanah, atau daerah rawan gempa m
 | `GET /api/peta/wms` | `/api/public/geohazard/map-layer/wms` (`GetLegendGraphic`) | Proxy legenda PNG ter-cache **24 jam** + `X-Diperbarui-Sumber` + `ETag`/`304`; menolak `GetCapabilities`, `GetMap`, `GetFeatureInfo`, dan layer di luar whitelist `pmbgi:*` |
 | `POST /api/evakuasi/titik-aman` | `/api/public/geohazard/my-location`, `/v2/volcano/vona/filter`, OSM Nominatim + Photon/Overpass + OSRM (`BSD-2-Clause`, seluruhnya self-hostable) | **Nol cache & nol log koordinat** (`Cache-Control: no-store`); hitung sektor aman menjauhi puncak/pantai & menghindari arah abu VONA aktif, temukan tempat umum bernama via OSM Nominatim (patuh `<= 1 req/dtk`) + cadangan Photon/Overpass, verifikasi seluruh kandidat secara berurutan ke `my-location` MAGMA (hanya kandidat terverifikasi aman yang dikembalikan), rute OSRM + fallback `garis-kompas`, serta disclaimer bukan jalur resmi BPBD/BNPB |
 | `GET /api/darurat/kontak` | Direktori resmi BPBD (`.go.id`) & layanan darurat nasional (`112/117/115/119`) | Nomor BPBD kabupaten & provinsi terverifikasi berdasarkan `?kodeKabupaten=` (4/6 digit BPS sesuai MAGMA), `?kabupaten=`, atau `?provinsi=`; tanpa koordinat & `0` kuota MAGMA |
+| `GET /api/bmkg/peringatan-cuaca` | Data Terbuka BMKG Nowcast CAP v1.2 (`bmkg.go.id/alerts/nowcast/id`, *public domain*) | Peringatan dini cuaca aktif berbasis nama kabupaten/provinsi (nol koordinat, cache 5 mnt, `meta.sumber = "BMKG"`, `tautan` khusus `https://*.bmkg.go.id`) |
+| `GET /api/bmkg/gempa-terkini` | Data Terbuka BMKG TEWS (`https://www.bmkg.go.id/publik/gempa`) | Gempa terkini BMKG apa adanya (cache 2 mnt, `meta.sumber = "BMKG"`, nol interpretasi tambahan) |
+| `GET /api/feed/kabar.xml` | Cache status gunung api & laporan khusus MAGMA (`0` kuota tambahan) | Feed terbuka **Atom 1.0** (`application/atom+xml; charset=utf-8`, cache 5 mnt, maks. 30 entri terbaru + atribusi & disclaimer resmi) |
 
 ---
 
@@ -144,7 +147,7 @@ Templat reverse proxy HTTPS tersedia di [`Caddyfile`](Caddyfile).
 ```bash
 npm run typecheck      # Pengecekan tipe TypeScript ketat (exit 0)
 npm run build          # Kompilasi produksi ke dist/ (exit 0)
-npm test               # Vitest: 7 suite, 29 skenario (100% 18 JSON Schema v0.2.1 + 3 JSON Schema v0.4 Ajv2020, v0.3, kontak BPBD, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge)
+npm test               # Vitest: 8 suite, 32 skenario (100% 18 JSON Schema v0.2.1 + 3 JSON Schema v0.4 Ajv2020, v0.3, v0.5 BMKG & Atom feed, kontak BPBD, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge)
 npm audit --omit=dev   # Audit dependensi produksi: found 0 vulnerabilities (0 High/Critical)
 ```
 

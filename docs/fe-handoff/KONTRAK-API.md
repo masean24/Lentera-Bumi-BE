@@ -493,6 +493,19 @@ type KontakDaruratData = {
 
 Hanya nomor resmi yang diverifikasi dari situs `.go.id` / BNPB yang disertakan; bila kabupaten belum ada di direktori, `bpbdKabupaten` bernilai `null` dan frontend menampilkan `bpbdProvinsi` (jika ada) beserta `daruratNasional`.
 
+### 3.12 Data Terbuka BMKG & Open Atom 1.0 Feed (v0.5)
+
+Seluruh endpoint BMKG ditempatkan di namespace `/api/bmkg/*` (tidak di `/api/gempa/*` agar tidak bentrok dengan `/api/gempa/:id`), tanpa koordinat warga, tanpa ringkasan/skor buatan, dan **selalu** memakai `meta.sumber = "BMKG"` (terpisah mutlak dari `"MAGMA Indonesia, PVMBG"`). Seluruh `tautan` divalidasi ketat `https://*.bmkg.go.id`.
+
+* **`GET /api/bmkg/peringatan-cuaca?kabupaten=&provinsi=`** → `ResponsBmkg<PeringatanCuacaBmkgData>` (cache 5 menit)
+  * Sumber: Peringatan Dini Cuaca Ekstrem CAP v1.2 BMKG (`https://www.bmkg.go.id/alerts/nowcast/id`).
+  * Bila tidak ada peringatan aktif untuk wilayah tersebut, mengembalikan `200 OK` dengan `peringatan: []`.
+* **`GET /api/bmkg/gempa-terkini`** → `ResponsBmkg<GempaTerkiniBmkgData>` (cache 2 menit)
+  * Sumber: Data Terbuka Gempabumi BMKG TEWS (`https://www.bmkg.go.id/publik/gempa`).
+  * Field: `{ waktu, magnitudo, kedalamanKm, wilayah, potensi, dirasakan: string | null, tautan: string | null }`.
+* **`GET /api/feed/kabar.xml`** → `application/atom+xml; charset=utf-8` (`Cache-Control: public, max-age=300`)
+  * Feed Atom 1.0 standar (maks. 30 entri terbaru) gabungan status gunung api aktif di atas Normal dan laporan khusus PVMBG; setiap `<summary>` diakhiri `"Sumber: MAGMA Indonesia, PVMBG. Bukan kanal peringatan resmi."`.
+
 ## 4. Hal yang diurus frontend (tidak dikirim backend)
 
 - Teks penjelasan warga ("Apa artinya", langkah siaga). Teks ini statis dan bukan data MAGMA.
@@ -532,3 +545,4 @@ Service worker juga menilai kesegaran di sisi klien saat offline, memakai `meta.
 | 0.3.1 | 11 Des 2026 | Frontend memakai `GET /api/kabar-terbaru` (hanya `letusanTerbaru`), `GET /api/laporan-khusus` dan `GET /api/laporan-khusus/{route}` untuk Kabar bencana. Tiga JSON Schema baru; endpoint lain tidak berubah. |
 | 0.4 | 11 Des 2026 | Frontend memakai `GET /api/statistik` dan `GET /api/gunung-api/{kode}/mawar-abu` (v0.3, §3.8). Tiga endpoint baru: `GET /api/peta/layer`, `GET /api/peta/wms` (legenda), dan `POST /api/evakuasi/titik-aman` (§3.9–3.10). Lima JSON Schema baru. Endpoint lain tidak berubah. |
 | 0.4.1 | 12 Des 2026 | Mendukung Siaga Rumah: peningkatan pencarian tempat umum bernama `POST /api/evakuasi/titik-aman` lewat Photon (Apache-2.0) + Overpass fallback dan verifikasi ketat semua kandidat ke MAGMA; penambahan endpoint aditif `GET /api/darurat/kontak` (nomor BPBD kabupaten/provinsi terverifikasi `.go.id`); pembaruan teks push level gunung ke nama mode Siaga Rumah dengan tautan `/rumah`. |
+| 0.5 | 12 Des 2026 | Opsi 3: tambah `GET /api/bmkg/peringatan-cuaca` (CAP v1.2 BMKG), `GET /api/bmkg/gempa-terkini` (TEWS BMKG) dengan atribusi terpisah `meta.sumber = "BMKG"`, dan `GET /api/feed/kabar.xml` (Atom 1.0, 30 entri terbaru PVMBG). |

@@ -91,6 +91,7 @@ export async function createTestApp(
     mediaFetchImpl: overrides.mediaFetchImpl,
     wmsFetchImpl: overrides.wmsFetchImpl,
     evakuasiFetchImpl: overrides.evakuasiFetchImpl,
+    bmkgFetchImpl: overrides.bmkgFetchImpl,
     sendPush: overrides.sendPush,
     rateLimiter: overrides.rateLimiter,
     rateLimitOverrides: overrides.rateLimitOverrides,

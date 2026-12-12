@@ -31,6 +31,9 @@ export interface AppConfig {
   nominatimBaseUrl: string;
   overpassBaseUrl: string;
   photonBaseUrl: string;
+  bmkgNowcastRssUrl: string;
+  bmkgAutogempaUrl: string;
+  publicSiteUrl: string;
   includeKameraInDetail: boolean;
   enablePushWorker: boolean;
   pushAuthPollIntervalMs: number;
@@ -153,6 +156,30 @@ const rawEnvSchema = z.object({
       message: "PHOTON_BASE_URL harus berupa URL HTTP/HTTPS",
     })
     .default("https://photon.komoot.io/api"),
+  BMKG_NOWCAST_RSS_URL: z
+    .string()
+    .trim()
+    .url()
+    .refine((u) => u.startsWith("https://"), {
+      message: "BMKG_NOWCAST_RSS_URL wajib menggunakan HTTPS",
+    })
+    .default("https://www.bmkg.go.id/alerts/nowcast/id"),
+  BMKG_AUTOGEMPA_URL: z
+    .string()
+    .trim()
+    .url()
+    .refine((u) => u.startsWith("https://"), {
+      message: "BMKG_AUTOGEMPA_URL wajib menggunakan HTTPS",
+    })
+    .default("https://www.bmkg.go.id/publik/gempa"),
+  PUBLIC_SITE_URL: z
+    .string()
+    .trim()
+    .url()
+    .refine((u) => u.startsWith("https://") || u.startsWith("http://"), {
+      message: "PUBLIC_SITE_URL harus berupa URL HTTP/HTTPS",
+    })
+    .default("https://lenterabumi.web.id"),
   INCLUDE_KAMERA_IN_DETAIL: z.string().optional(),
   ENABLE_PUSH_WORKER: z.string().optional(),
   PUSH_AUTH_POLL_INTERVAL_MS: z.coerce.number().int().min(10000).default(240000),
@@ -185,6 +212,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     NOMINATIM_BASE_URL: env.NOMINATIM_BASE_URL || undefined,
     OVERPASS_BASE_URL: env.OVERPASS_BASE_URL || undefined,
     PHOTON_BASE_URL: env.PHOTON_BASE_URL || undefined,
+    BMKG_NOWCAST_RSS_URL: env.BMKG_NOWCAST_RSS_URL || undefined,
+    BMKG_AUTOGEMPA_URL: env.BMKG_AUTOGEMPA_URL || undefined,
+    PUBLIC_SITE_URL: env.PUBLIC_SITE_URL || undefined,
     INCLUDE_KAMERA_IN_DETAIL: env.INCLUDE_KAMERA_IN_DETAIL,
     ENABLE_PUSH_WORKER: env.ENABLE_PUSH_WORKER,
     PUSH_AUTH_POLL_INTERVAL_MS: env.PUSH_AUTH_POLL_INTERVAL_MS || undefined,
@@ -270,6 +300,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     nominatimBaseUrl: parsed.NOMINATIM_BASE_URL.replace(/\/+$/, ""),
     overpassBaseUrl: parsed.OVERPASS_BASE_URL.replace(/\/+$/, ""),
     photonBaseUrl: parsed.PHOTON_BASE_URL.replace(/\/+$/, ""),
+    bmkgNowcastRssUrl: parsed.BMKG_NOWCAST_RSS_URL.replace(/\/+$/, ""),
+    bmkgAutogempaUrl: parsed.BMKG_AUTOGEMPA_URL,
+    publicSiteUrl: parsed.PUBLIC_SITE_URL.replace(/\/+$/, ""),
     includeKameraInDetail: parseBool(parsed.INCLUDE_KAMERA_IN_DETAIL, false),
     enablePushWorker: parseBool(parsed.ENABLE_PUSH_WORKER, true),
     pushAuthPollIntervalMs: parsed.PUSH_AUTH_POLL_INTERVAL_MS,

@@ -5,8 +5,10 @@ import type { StorageRepository } from "./db/repository.js";
 import { type FetchLike, MagmaClient } from "./magma/client.js";
 import { MagmaService } from "./magma/service.js";
 import { registerAreaRoutes } from "./routes/area.js";
+import { registerBmkgRoutes } from "./routes/bmkg.js";
 import { registerDaruratRoutes } from "./routes/darurat.js";
 import { registerEvakuasiRoutes } from "./routes/evakuasi.js";
+import { registerFeedRoutes } from "./routes/feed.js";
 import { registerHazardRoutes } from "./routes/hazard.js";
 import { registerLocationRoutes } from "./routes/location.js";
 import { registerMediaRoutes } from "./routes/media.js";
@@ -32,6 +34,7 @@ export interface BuildAppOptions {
   mediaFetchImpl?: FetchLike;
   wmsFetchImpl?: FetchLike;
   evakuasiFetchImpl?: FetchLike;
+  bmkgFetchImpl?: FetchLike;
   dnsLookup?: DnsLookupFn;
   sendPush?: WebPushSender;
   rateLimiter?: IpRateLimiter;
@@ -227,6 +230,8 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
     externalFetchImpl: options.evakuasiFetchImpl,
   });
   registerDaruratRoutes(app);
+  registerBmkgRoutes(app, service, { bmkgFetchImpl: options.bmkgFetchImpl });
+  registerFeedRoutes(app, service);
 
   // 404 terstandarisasi sesuai respons-gagal.schema.json
   app.setNotFoundHandler((_req, reply) => {

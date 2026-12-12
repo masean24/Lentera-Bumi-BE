@@ -493,6 +493,57 @@ export interface KontakDaruratData {
 }
 
 // ============================================================================
+// Tipe Aditif v0.5 (Data Terbuka BMKG — Atribusi Terpisah "BMKG")
+// ============================================================================
+
+export const SUMBER_BMKG = "BMKG" as const;
+
+export interface MetaBmkg {
+  sumber: typeof SUMBER_BMKG;
+  diperbaruiSumber: string | null;
+  diambil: string;
+  basi: boolean;
+  tautanSumber: string | null;
+}
+
+export interface ResponsBmkg<T> {
+  data: T;
+  meta: MetaBmkg;
+}
+
+export type TingkatCapBmkg = "Extreme" | "Severe" | "Moderate" | "Minor" | "Unknown";
+
+export interface PeringatanCuacaItem {
+  id: string;
+  judul: string;
+  kejadian: string;
+  tingkat: TingkatCapBmkg;
+  wilayah: string[];
+  berlakuMulai: string | null;
+  berlakuSampai: string | null;
+  deskripsi: string;
+  tautan: string | null;
+}
+
+export interface PeringatanCuacaBmkgData {
+  wilayahDicari: {
+    kabupaten: string | null;
+    provinsi: string | null;
+  };
+  peringatan: PeringatanCuacaItem[];
+}
+
+export interface GempaTerkiniBmkgData {
+  waktu: string;
+  magnitudo: number;
+  kedalamanKm: number;
+  wilayah: string;
+  potensi: string;
+  dirasakan: string | null;
+  tautan: string | null;
+}
+
+// ============================================================================
 // Error terstruktur aplikasi
 // ============================================================================
 
