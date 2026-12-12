@@ -5,6 +5,7 @@ import type { StorageRepository } from "./db/repository.js";
 import { type FetchLike, MagmaClient } from "./magma/client.js";
 import { MagmaService } from "./magma/service.js";
 import { registerAreaRoutes } from "./routes/area.js";
+import { registerDaruratRoutes } from "./routes/darurat.js";
 import { registerEvakuasiRoutes } from "./routes/evakuasi.js";
 import { registerHazardRoutes } from "./routes/hazard.js";
 import { registerLocationRoutes } from "./routes/location.js";
@@ -225,6 +226,7 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
   registerEvakuasiRoutes(app, service, {
     externalFetchImpl: options.evakuasiFetchImpl,
   });
+  registerDaruratRoutes(app);
 
   // 404 terstandarisasi sesuai respons-gagal.schema.json
   app.setNotFoundHandler((_req, reply) => {

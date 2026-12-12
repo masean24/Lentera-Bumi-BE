@@ -8,7 +8,7 @@
 !.env.example
 
 # Local SQLite database & runtime data
-data/
+/data/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

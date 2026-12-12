@@ -8,7 +8,7 @@
 # Build & dev artifacts
 node_modules/
 dist/
-data/
+/data/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

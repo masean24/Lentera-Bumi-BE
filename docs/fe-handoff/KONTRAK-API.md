@@ -457,6 +457,42 @@ type HasilTitikAman = {
 
 Frontend menampilkan `peringatan` apa adanya, sumber rute (OSRM dan data jalan OpenStreetMap, ODbL), dan atribusi MAGMA. Kartu Siaga Keluarga yang dibuat dari hasil ini tidak memuat koordinat.
 
+### 3.11 Kontak darurat BPBD per kabupaten/provinsi (v0.4.1)
+
+**`GET /api/darurat/kontak`** → `Respons<KontakDaruratData>` (cache 24 jam, 0 koordinat, 0 kuota MAGMA)
+
+Parameter query opsional:
+- `kodeKabupaten` — kode wilayah 4 digit kabupaten atau 6 digit kecamatan sesuai `/api/wilayah/kabupaten` MAGMA (mis. `3404` atau `340409` untuk Sleman)
+- `kabupaten` — nama kabupaten/kota dari `POST /api/cek-lokasi` (mis. `SLEMAN`, `KABUPATEN FLORES TIMUR`)
+- `provinsi` — nama provinsi untuk cadangan BPBD Provinsi bila kabupaten belum terdaftar
+
+```ts
+type KontakLembaga = {
+  nama: string;
+  tingkat: "kabupaten" | "provinsi" | "nasional";
+  telepon: string | null;       // mis. "0821-2510-1212" atau "(0293) 789999"
+  teleponTel: string | null;    // siap href="tel:...", mis. "+6282125101212"
+  whatsapp: string | null;      // nomor WhatsApp resmi bila tersedia
+  whatsappWa: string | null;    // digit siap https://wa.me/62...
+  situsResmi: string | null;    // portal .go.id resmi
+  catatan: string;
+};
+
+type KontakDaruratData = {
+  wilayahDicari: {
+    kodeKabupaten: string | null;
+    kabupaten: string | null;
+    provinsi: string | null;
+  };
+  bpbdKabupaten: KontakLembaga | null;
+  bpbdProvinsi: KontakLembaga | null;
+  daruratNasional: KontakLembaga[]; // 112, 117 (BNPB), 115 (Basarnas), 119 (Kemenkes)
+  sumberDirektori: string;
+};
+```
+
+Hanya nomor resmi yang diverifikasi dari situs `.go.id` / BNPB yang disertakan; bila kabupaten belum ada di direktori, `bpbdKabupaten` bernilai `null` dan frontend menampilkan `bpbdProvinsi` (jika ada) beserta `daruratNasional`.
+
 ## 4. Hal yang diurus frontend (tidak dikirim backend)
 
 - Teks penjelasan warga ("Apa artinya", langkah siaga). Teks ini statis dan bukan data MAGMA.
@@ -495,3 +531,4 @@ Service worker juga menilai kesegaran di sisi klien saat offline, memakai `meta.
 | 0.3 | 11 Des 2026 | Frontend mulai memakai dua endpoint tambahan backend: `GET /api/gunung-api/{kode}/tren-gempa` dan `GET /api/gunung-api/{kode}/kamera`. Dua JSON Schema baru. Endpoint v0.2 tidak berubah. |
 | 0.3.1 | 11 Des 2026 | Frontend memakai `GET /api/kabar-terbaru` (hanya `letusanTerbaru`), `GET /api/laporan-khusus` dan `GET /api/laporan-khusus/{route}` untuk Kabar bencana. Tiga JSON Schema baru; endpoint lain tidak berubah. |
 | 0.4 | 11 Des 2026 | Frontend memakai `GET /api/statistik` dan `GET /api/gunung-api/{kode}/mawar-abu` (v0.3, §3.8). Tiga endpoint baru: `GET /api/peta/layer`, `GET /api/peta/wms` (legenda), dan `POST /api/evakuasi/titik-aman` (§3.9–3.10). Lima JSON Schema baru. Endpoint lain tidak berubah. |
+| 0.4.1 | 12 Des 2026 | Mendukung Siaga Rumah: peningkatan pencarian tempat umum bernama `POST /api/evakuasi/titik-aman` lewat Photon (Apache-2.0) + Overpass fallback dan verifikasi ketat semua kandidat ke MAGMA; penambahan endpoint aditif `GET /api/darurat/kontak` (nomor BPBD kabupaten/provinsi terverifikasi `.go.id`); pembaruan teks push level gunung ke nama mode Siaga Rumah dengan tautan `/rumah`. |

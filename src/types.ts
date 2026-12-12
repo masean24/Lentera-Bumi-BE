@@ -466,6 +466,33 @@ export interface HasilTitikAman {
 }
 
 // ============================================================================
+// Tipe Aditif v0.4.1 (Kontak Darurat BPBD Kabupaten/Provinsi untuk Siaga Rumah)
+// ============================================================================
+
+export interface KontakLembaga {
+  nama: string;
+  tingkat: "kabupaten" | "provinsi" | "nasional";
+  telepon: string | null;
+  teleponTel: string | null;
+  whatsapp: string | null;
+  whatsappWa: string | null;
+  situsResmi: string | null;
+  catatan: string;
+}
+
+export interface KontakDaruratData {
+  wilayahDicari: {
+    kodeKabupaten: string | null;
+    kabupaten: string | null;
+    provinsi: string | null;
+  };
+  bpbdKabupaten: KontakLembaga | null;
+  bpbdProvinsi: KontakLembaga | null;
+  daruratNasional: KontakLembaga[];
+  sumberDirektori: string;
+}
+
+// ============================================================================
 // Error terstruktur aplikasi
 // ============================================================================
 

@@ -62,6 +62,36 @@ function pointInPolygon(point: Titik, ring: number[][]): boolean {
   return inside;
 }
 
+function modeSiagaRumahDariLevel(level: 1 | 2 | 3 | 4): string {
+  switch (level) {
+    case 4:
+      return "Darurat";
+    case 3:
+      return "Siap mengungsi";
+    case 2:
+      return "Periksa";
+    default:
+      return "Bersiap";
+  }
+}
+
+function formatWilayahRumahPush(kabupaten: string | null): string {
+  if (!kabupaten || !kabupaten.trim()) return "di Siaga Rumah";
+  const cleaned = kabupaten.trim().replace(/\s+/g, " ");
+  const toTitle = (s: string) =>
+    s
+      .toLowerCase()
+      .split(" ")
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(" ");
+  if (/^kota\b/i.test(cleaned)) {
+    return `untuk rumah di ${toTitle(cleaned)}`;
+  }
+  const withoutKab = cleaned.replace(/^kab(?:upaten)?\.?\s+/i, "");
+  return `untuk rumah di Kab. ${toTitle(withoutKab)}`;
+}
+
 export function buildPushMessage(params: {
   judul: string;
   ringkas: string;
@@ -451,16 +481,17 @@ export class PushWorker {
 
       const waktuSumber = meta.diperbaruiSumber ?? meta.diambil;
       const jamTerbit = waktuSumber.slice(11, 16) || "terbaru";
-      const msg = buildPushMessage({
-        judul: `${e.ringkas.nama} ${arah} ${e.ringkas.level.teks}`,
-        ringkas: `Status aktivitas Gunung ${e.ringkas.nama} kini ${e.ringkas.level.teks}`,
-        jamTerbit,
-        tautan: e.ringkas.kode ? `/gunung-api/${e.ringkas.kode}` : "/",
-        tag: `level-${e.ringkas.kode ?? key}-${currLevel}`,
-        waktuSumber,
-      });
-
-      const res = await this.deliverToTargets(targets, msg);
+      const modeNama = modeSiagaRumahDariLevel(e.ringkas.level.angka);
+      const res = await this.deliverToTargets(targets, (sub) =>
+        buildPushMessage({
+          judul: `${e.ringkas.nama} ${arah} ${e.ringkas.level.teks}`,
+          ringkas: `Status resmi ${e.ringkas.level.teks}. Mode ${modeNama} aktif ${formatWilayahRumahPush(sub.kabupaten)}`,
+          jamTerbit,
+          tautan: "/rumah",
+          tag: `level-${e.ringkas.kode ?? key}-${currLevel}`,
+          waktuSumber,
+        }),
+      );
       sent += res.sent;
       deleted += res.deleted;
     }
@@ -588,7 +619,7 @@ export class PushWorker {
 
   private async deliverToTargets(
     targets: StoredPushSubscription[],
-    msg: PesanPush,
+    msgOrBuilder: PesanPush | ((sub: StoredPushSubscription) => PesanPush),
   ): Promise<{ sent: number; deleted: number }> {
     if (targets.length === 0) return { sent: 0, deleted: 0 };
 
@@ -599,10 +630,10 @@ export class PushWorker {
 
     let sent = 0;
     let deleted = 0;
-    const payloadJson = JSON.stringify(msg);
     const nowIso = toWibIso();
 
     for (const sub of targets) {
+      const msg = typeof msgOrBuilder === "function" ? msgOrBuilder(sub) : msgOrBuilder;
       const dedupKey = `${sub.id}:${msg.tag}`;
       if (sentSet.has(dedupKey)) continue;
 
@@ -612,7 +643,7 @@ export class PushWorker {
             endpoint: sub.endpoint,
             keys: { p256dh: sub.p256dh, auth: sub.authKey },
           },
-          payloadJson,
+          JSON.stringify(msg),
         );
         sent += 1;
         sentSet.add(dedupKey);

@@ -22,10 +22,35 @@ import {
   type TitikAmanKandidat,
 } from "../types.js";
 
-const OVERPASS_TIMEOUT_MS = 3_500;
-const OSRM_TIMEOUT_MS = 4_000;
-const MAX_VERIFIED_CANDIDATES = 3; // Sopan & anti-burst CSIRT ESDM
+const NOMINATIM_TIMEOUT_MS = 4_500;
+const NOMINATIM_MIN_GAP_MS = 1_050; // Patuhi kebijakan penggunaan OSM Nominatim (maks 1 req/detik)
+const PHOTON_TIMEOUT_MS = 2_800;
+const OVERPASS_TIMEOUT_MS = 2_800;
+const OSRM_TIMEOUT_MS = 4_500;
+const TARGET_VERIFIED_CANDIDATES = 3; // 1 tujuanUtama + 2 alternatif (kontrak v0.4)
+const MAX_MAGMA_VERIFY_CHECKS = 6; // Sopan & anti-burst CSIRT ESDM (jeda 120 ms antar cek)
 const MAX_ROUTE_POINTS = 180;
+const OSM_USER_AGENT = "LenteraBumi/0.4.1 (+https://lenterabumi.web.id; mailto:admin@lenterabumi.web.id)";
+const PUBLIC_POI_CELL_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // Cache 6 jam khusus daftar gedung publik OSM per grid kasar 0,1° (~11 km), BUKAN koordinat warga!
+const MAX_PUBLIC_POI_CELLS = 200;
+
+interface PublicPoiRecord {
+  nama: string;
+  jenis: JenisTitikAman;
+  titik: Titik;
+}
+
+const publicPoiCellCache = new Map<string, { fetchedAt: number; items: PublicPoiRecord[] }>();
+let lastNominatimCallMs = 0;
+
+async function waitForNominatimSlot(): Promise<void> {
+  const now = Date.now();
+  const wait = lastNominatimCallMs + NOMINATIM_MIN_GAP_MS - now;
+  if (wait > 0) {
+    await new Promise((r) => setTimeout(r, wait));
+  }
+  lastNominatimCallMs = Date.now();
+}
 
 const PERINGATAN_RESMI =
   "Panduan navigasi pembantu untuk menjauhi zona bahaya tercatat PVMBG. Bukan jalur evakuasi resmi BPBD/BNPB; selalu ikuti rambu evakuasi dan arahan petugas di lapangan.";
@@ -217,12 +242,12 @@ function evaluateDestinationSafety(
     parts.push("Di luar zona kerentanan gerakan tanah tinggi");
   }
 
-  // Kriteria deterministik terverifikasi lebih aman berdasarkan data resmi MAGMA:
-  const volcanoOk = originHasil.krb
-    ? volIndga === 0 || volIndga < originHasil.krb.tingkat
-    : volIndga === 0;
+  // Kriteria deterministik terverifikasi di luar zona bahaya berdasarkan data resmi MAGMA:
+  // Memastikan tujuan benar-benar di luar KRB gunung api (indga === 0), di luar tsunami,
+  // dan di luar kerentanan gerakan tanah tinggi.
+  const volcanoOk = volIndga === 0;
   const tsunamiOk = !hasTsunami;
-  const gmOk = originGmSev >= 3 ? destGmSev < 3 : destGmSev < 3;
+  const gmOk = destGmSev < 3 && (originGmSev >= 3 ? destGmSev < 3 : true);
 
   return {
     safe: volcanoOk && tsunamiOk && gmOk,
@@ -238,15 +263,65 @@ interface RawPoiCandidate {
   bearing: number;
 }
 
-function classifyOsmTags(tags: Record<string, unknown>): JenisTitikAman | null {
+const GENERIC_PLACE_NAMES = new Set([
+  "masjid",
+  "mushola",
+  "musholla",
+  "gereja",
+  "lapangan",
+  "lapangan rt",
+  "lapangan bola",
+  "lapangan sepak bola",
+  "lapangan basket",
+  "lapangan voli",
+  "lapangan bulu tangkis",
+  "lapangan badminton",
+  "lapangan tenis",
+  "lapangan futsal",
+  "lapangan bermain",
+  "balai",
+  "balai desa",
+  "kantor",
+  "kantor desa",
+  "puskesmas",
+  "klinik",
+  "sekolah",
+  "sd",
+  "smp",
+  "sma",
+  "taman",
+  "park",
+]);
+
+function isMeaningfulPlaceName(name: string): boolean {
+  const clean = name.trim().replace(/\s+/g, " ");
+  if (clean.length < 4) return false;
+  const lower = clean.toLowerCase();
+  if (GENERIC_PLACE_NAMES.has(lower)) return false;
+  // Tolak nama generik 1 kata saja seperti "Masjid" / "Lapangan"
+  const words = lower.split(" ").filter((w) => w.length > 0);
+  if (words.length === 1 && clean.length < 9) return false;
+  return true;
+}
+
+function classifyOsmTags(tags: Record<string, unknown>, nameHint = ""): JenisTitikAman | null {
   const leisure = String(tags.leisure ?? "").toLowerCase();
   const amenity = String(tags.amenity ?? "").toLowerCase();
   const office = String(tags.office ?? "").toLowerCase();
+  const emergency = String(tags.emergency ?? "").toLowerCase();
+  const building = String(tags.building ?? "").toLowerCase();
+  const lowerName = nameHint.toLowerCase();
 
-  if (["pitch", "park", "stadium", "recreation_ground"].includes(leisure)) {
+  if (emergency === "assembly_point") {
     return "lapangan";
   }
-  if (["townhall", "community_centre"].includes(amenity) || office === "government") {
+  if (["pitch", "park", "stadium", "recreation_ground", "common"].includes(leisure)) {
+    return "lapangan";
+  }
+  if (
+    ["townhall", "community_centre", "social_facility"].includes(amenity) ||
+    office === "government"
+  ) {
     return "balai-desa";
   }
   if (["school", "college", "university"].includes(amenity)) {
@@ -258,22 +333,391 @@ function classifyOsmTags(tags: Record<string, unknown>): JenisTitikAman | null {
   if (amenity === "place_of_worship") {
     return "tempat-ibadah";
   }
+  // Fallback nama Indonesia untuk bangunan publik / ruang terbuka OSM (non-jalan)
+  const category = String(tags.category ?? "").toLowerCase();
+  if (category === "highway" || category === "boundary" || category === "waterway") {
+    return null;
+  }
+  if (/(^|\b)(balai\s+desa|balai\s+dusun|balai\s+kalurahan|balai\s+warga|kantor\s+desa|kantor\s+kelurahan|kantor\s+kalurahan|kantor\s+kecamatan|kantor\s+kapanewon|kantor\s+wali\s+nagari|barak\s+pengungsian)/i.test(lowerName)) {
+    return "balai-desa";
+  }
+  if (/(^|\b)(lapangan|alun[\s-]alun|stadion|gor\s+)/i.test(lowerName) && !/bermain|parkir|golf/i.test(lowerName)) {
+    return "lapangan";
+  }
+  if (/(^|\b)(puskesmas|rumah\s+sakit|rsud|klinik)/i.test(lowerName)) {
+    return "fasilitas-kesehatan";
+  }
+  if (/(^|\b)(sdn|sd\s+negeri|sd\s+muhammadiyah|smpn|smp\s+|sman|sma\s+|smk\s+|madrasah)/i.test(lowerName)) {
+    return "sekolah";
+  }
+  if (building === "public" || building === "civic" || building === "government") {
+    return "balai-desa";
+  }
   return null;
+}
+
+function computeIndonesiaBbox(
+  center: Titik,
+  radiusKm: number,
+): { south: number; west: number; north: number; east: number } {
+  const latDelta = radiusKm / 111;
+  const cosLat = Math.max(0.2, Math.cos((center.lat * Math.PI) / 180));
+  const lngDelta = radiusKm / (111 * cosLat);
+  return {
+    south: Number(Math.max(-11.49, center.lat - latDelta).toFixed(4)),
+    north: Number(Math.min(6.49, center.lat + latDelta).toFixed(4)),
+    west: Number(Math.max(94.51, center.lng - lngDelta).toFixed(4)),
+    east: Number(Math.min(141.49, center.lng + lngDelta).toFixed(4)),
+  };
+}
+
+function rankAndDiversifyPois(
+  rawList: RawPoiCandidate[],
+  safeBearing: number,
+  targetDistKm: number,
+  limit = 6,
+): RawPoiCandidate[] {
+  const typeRank: Record<JenisTitikAman, number> = {
+    "balai-desa": 1,
+    lapangan: 1.2,
+    "fasilitas-kesehatan": 1.6,
+    sekolah: 2.0,
+    "tempat-ibadah": 2.8,
+    "titik-luar-zona": 6,
+  };
+
+  // Deduplikasi nama
+  const byName = new Map<string, RawPoiCandidate>();
+  for (const item of rawList) {
+    const key = item.nama.toLowerCase().replace(/\s+/g, " ").trim();
+    const existing = byName.get(key);
+    if (!existing || item.jarakKm < existing.jarakKm) {
+      byName.set(key, item);
+    }
+  }
+
+  const deduped = Array.from(byName.values());
+  deduped.sort((a, b) => {
+    const diffA = angularDiffDeg(a.bearing, safeBearing);
+    const diffB = angularDiffDeg(b.bearing, safeBearing);
+    // Beri sedikit preferensi jarak dekat targetDistKm (di luar KRB) agar tidak terlalu dekat bahaya maupun terlalu jauh
+    const distPenaltyA = Math.abs(a.jarakKm - targetDistKm) / 6;
+    const distPenaltyB = Math.abs(b.jarakKm - targetDistKm) / 6;
+    const scoreA = typeRank[a.jenis] * 2.2 + diffA / 28 + distPenaltyA;
+    const scoreB = typeRank[b.jenis] * 2.2 + diffB / 28 + distPenaltyB;
+    return scoreA - scoreB;
+  });
+
+  // Pastikan keragaman spasial (minimal terpisah 0,7 km) dan jenis fasilitas bervariasi
+  const chosen: RawPoiCandidate[] = [];
+  const chosenTypes = new Map<JenisTitikAman, number>();
+
+  for (const cand of deduped) {
+    if (chosen.length >= limit) break;
+    const tooClose = chosen.some((c) => haversineKm(c.titik, cand.titik) < 0.7);
+    if (tooClose) continue;
+    const typeCount = chosenTypes.get(cand.jenis) ?? 0;
+    // Batasi maks 2 kandidat per jenis pada putaran pertama agar variasi balai desa/lapangan/puskesmas/sekolah muncul
+    if (typeCount >= 2 && deduped.length > limit) continue;
+    chosen.push(cand);
+    chosenTypes.set(cand.jenis, typeCount + 1);
+  }
+
+  if (chosen.length < limit) {
+    for (const cand of deduped) {
+      if (chosen.length >= limit) break;
+      if (chosen.includes(cand)) continue;
+      const tooClose = chosen.some((c) => haversineKm(c.titik, cand.titik) < 0.4);
+      if (tooClose) continue;
+      chosen.push(cand);
+    }
+  }
+
+  return chosen;
+}
+
+/**
+ * Pencarian POI fasilitas umum OpenStreetMap lewat OSM Nominatim (ODbL, self-hostable via NOMINATIM_BASE_URL).
+ * Mematuhi kebijakan OSM Nominatim: maks 1 req/detik, User-Agent jelas, dan cache daftar gedung publik
+ * per sel grid kasar 0,1° (~11 km) — tidak pernah menyimpan koordinat warga.
+ */
+async function fetchNominatimPublicPois(params: {
+  nominatimBaseUrl: string;
+  fetchImpl: FetchLike;
+  searchCenter: Titik;
+  searchRadiusKm: number;
+  allowCache: boolean;
+}): Promise<PublicPoiRecord[]> {
+  // Bulatkan pusat kotak pencarian ke grid kasar 0,1° (~11 km) agar cache hanya berisi daftar fasilitas umum publik
+  const gridCenter: Titik = {
+    lat: Number((Math.round(params.searchCenter.lat * 10) / 10).toFixed(1)),
+    lng: Number((Math.round(params.searchCenter.lng * 10) / 10).toFixed(1)),
+  };
+  const cellKey = `${params.nominatimBaseUrl}|${gridCenter.lat},${gridCenter.lng}`;
+
+  if (params.allowCache) {
+    const cached = publicPoiCellCache.get(cellKey);
+    if (cached && Date.now() - cached.fetchedAt < PUBLIC_POI_CELL_CACHE_TTL_MS) {
+      return cached.items;
+    }
+  }
+
+  const bbox = computeIndonesiaBbox(gridCenter, Math.max(9, params.searchRadiusKm));
+  // Nominatim viewbox format: left(west),top(north),right(east),bottom(south)
+  const viewbox = `${bbox.west},${bbox.north},${bbox.east},${bbox.south}`;
+  const terms = ["balai desa", "lapangan", "puskesmas"];
+  const fallbackTerms = ["kantor desa", "kantor kecamatan", "masjid"];
+
+  const out: PublicPoiRecord[] = [];
+  const seen = new Set<string>();
+
+  const queryTerm = async (term: string): Promise<void> => {
+    if (params.allowCache) {
+      await waitForNominatimSlot();
+    }
+    const sp = new URLSearchParams({
+      format: "jsonv2",
+      q: term,
+      viewbox,
+      bounded: "1",
+      limit: "6",
+    });
+    const url = `${params.nominatimBaseUrl}?${sp.toString()}`;
+    try {
+      const res = await params.fetchImpl(url, {
+        method: "GET",
+        redirect: "error",
+        headers: {
+          Accept: "application/json",
+          "User-Agent": OSM_USER_AGENT,
+        },
+        signal: AbortSignal.timeout(NOMINATIM_TIMEOUT_MS),
+      });
+      if (!res.ok) return;
+      const rows = (await res.json()) as unknown;
+      if (!Array.isArray(rows)) return;
+
+      for (const raw of rows) {
+        if (!raw || typeof raw !== "object") continue;
+        const r = raw as Record<string, unknown>;
+        const lat = Number(r.lat);
+        const lng = Number(r.lon);
+        const nama = String(r.name ?? "").trim();
+        if (
+          !Number.isFinite(lat) ||
+          !Number.isFinite(lng) ||
+          lat < -11.5 ||
+          lat > 6.5 ||
+          lng < 94.5 ||
+          lng > 141.5 ||
+          !isMeaningfulPlaceName(nama)
+        ) {
+          continue;
+        }
+        const category = String(r.category ?? "").toLowerCase();
+        const type = String(r.type ?? "").toLowerCase();
+        const fakeTags: Record<string, unknown> = { category };
+        if (category && type) fakeTags[category] = type;
+        const jenis = classifyOsmTags(fakeTags, nama);
+        if (!jenis) continue;
+
+        const key = nama.toLowerCase().replace(/\s+/g, " ");
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          nama,
+          jenis,
+          titik: { lat: Number(lat.toFixed(5)), lng: Number(lng.toFixed(5)) },
+        });
+      }
+    } catch {
+      // Abaikan gangguan sementara pada satu kata kunci
+    }
+  };
+
+  for (const t of terms) {
+    await queryTerm(t);
+  }
+  if (out.length < 4) {
+    for (const t of fallbackTerms) {
+      if (out.length >= 6) break;
+      await queryTerm(t);
+    }
+  }
+
+  if (params.allowCache && out.length > 0) {
+    if (publicPoiCellCache.size >= MAX_PUBLIC_POI_CELLS) {
+      const oldestKey = publicPoiCellCache.keys().next().value;
+      if (oldestKey) publicPoiCellCache.delete(oldestKey);
+    }
+    publicPoiCellCache.set(cellKey, { fetchedAt: Date.now(), items: out });
+  }
+
+  return out;
+}
+
+function filterPublicPoisForOrigin(
+  records: PublicPoiRecord[],
+  params: {
+    origin: Titik;
+    hazardCenter: Titik | null;
+    safeBearing: number;
+    minDistKm: number;
+    maxDistKm: number;
+  },
+): RawPoiCandidate[] {
+  const originHazardDist = params.hazardCenter
+    ? haversineKm(params.hazardCenter, params.origin)
+    : null;
+  const out: RawPoiCandidate[] = [];
+
+  for (const rec of records) {
+    const jarakKm = haversineKm(params.origin, rec.titik);
+    if (jarakKm < params.minDistKm || jarakKm > params.maxDistKm) continue;
+
+    const brng = bearingDeg(params.origin, rec.titik);
+    if (angularDiffDeg(brng, params.safeBearing) > 85) continue;
+
+    if (params.hazardCenter && originHazardDist !== null) {
+      const candHazardDist = haversineKm(params.hazardCenter, rec.titik);
+      if (candHazardDist < originHazardDist + 1.0) continue;
+    }
+
+    out.push({
+      nama: rec.nama,
+      jenis: rec.jenis,
+      titik: rec.titik,
+      jarakKm,
+      bearing: brng,
+    });
+  }
+  return out;
+}
+
+/**
+ * Pencarian POI cadangan lewat Photon (Apache-2.0, data ODbL, 1 panggilan sopan agar tidak kena limit IP).
+ */
+async function fetchPhotonSafePois(params: {
+  photonBaseUrl: string;
+  fetchImpl: FetchLike;
+  origin: Titik;
+  hazardCenter: Titik | null;
+  searchCenter: Titik;
+  searchRadiusKm: number;
+  safeBearing: number;
+  minDistKm: number;
+  maxDistKm: number;
+}): Promise<RawPoiCandidate[]> {
+  const bbox = computeIndonesiaBbox(params.searchCenter, params.searchRadiusKm);
+  const bboxStr = `${bbox.west},${bbox.south},${bbox.east},${bbox.north}`;
+  const basePhoton = params.photonBaseUrl.replace(/\/+$/, "");
+
+  const sp = new URLSearchParams();
+  sp.set("q", "balai");
+  sp.set("bbox", bboxStr);
+  sp.set("lat", String(params.searchCenter.lat));
+  sp.set("lon", String(params.searchCenter.lng));
+  sp.set("limit", "8");
+  sp.append("osm_tag", "amenity:townhall");
+  sp.append("osm_tag", "office:government");
+  sp.append("osm_tag", "leisure:pitch");
+  sp.append("osm_tag", "leisure:park");
+  sp.append("osm_tag", "amenity:clinic");
+
+  try {
+    const res = await params.fetchImpl(`${basePhoton}/?${sp.toString()}`, {
+      method: "GET",
+      redirect: "error",
+      headers: {
+        Accept: "application/json",
+        "User-Agent": OSM_USER_AGENT,
+      },
+      signal: AbortSignal.timeout(PHOTON_TIMEOUT_MS),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      features?: Array<{
+        geometry?: { coordinates?: unknown };
+        properties?: Record<string, unknown>;
+      }>;
+    };
+    if (!Array.isArray(json.features)) return [];
+
+    const records: PublicPoiRecord[] = [];
+    for (const f of json.features) {
+      const coords = f.geometry?.coordinates;
+      if (
+        !Array.isArray(coords) ||
+        coords.length < 2 ||
+        typeof coords[0] !== "number" ||
+        typeof coords[1] !== "number"
+      ) {
+        continue;
+      }
+      const lng = coords[0];
+      const lat = coords[1];
+      const props = f.properties ?? {};
+      const nama = String(props.name ?? "").trim();
+      if (
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lng) ||
+        lat < -11.5 ||
+        lat > 6.5 ||
+        lng < 94.5 ||
+        lng > 141.5 ||
+        !isMeaningfulPlaceName(nama)
+      ) {
+        continue;
+      }
+      const osmKey = String(props.osm_key ?? "");
+      const osmVal = String(props.osm_value ?? "");
+      const fakeTags: Record<string, unknown> = {};
+      if (osmKey && osmVal) fakeTags[osmKey] = osmVal;
+      const jenis = classifyOsmTags(fakeTags, nama);
+      if (!jenis) continue;
+      records.push({
+        nama,
+        jenis,
+        titik: { lat: Number(lat.toFixed(5)), lng: Number(lng.toFixed(5)) },
+      });
+    }
+
+    return filterPublicPoisForOrigin(records, params);
+  } catch {
+    return [];
+  }
 }
 
 async function fetchOsmSafePois(params: {
   overpassBaseUrl: string;
   fetchImpl: FetchLike;
   origin: Titik;
+  hazardCenter: Titik | null;
   searchCenter: Titik;
-  searchRadiusM: number;
+  searchRadiusKm: number;
   safeBearing: number;
   minDistKm: number;
+  maxDistKm: number;
+  abortSignal?: AbortSignal;
 }): Promise<RawPoiCandidate[]> {
+  const bbox = computeIndonesiaBbox(params.searchCenter, Math.min(6, params.searchRadiusKm));
+  const bboxStr = `${bbox.south},${bbox.west},${bbox.north},${bbox.east}`;
+  const originHazardDist = params.hazardCenter
+    ? haversineKm(params.hazardCenter, params.origin)
+    : null;
+
+  // Menggunakan BBOX (jauh lebih cepat dari around:) dengan node+way fasilitas umum Indonesia
   const query = `[out:json][timeout:4];(
-    nwr(around:${params.searchRadiusM},${params.searchCenter.lat},${params.searchCenter.lng})["leisure"~"^(pitch|park|stadium)$"]["name"];
-    nwr(around:${params.searchRadiusM},${params.searchCenter.lat},${params.searchCenter.lng})["amenity"~"^(townhall|community_centre|school|hospital|clinic|place_of_worship)$"]["name"];
-  );out center 25;`;
+    nw["emergency"="assembly_point"](${bboxStr});
+    nw["leisure"~"^(pitch|park|stadium|recreation_ground)$"]["name"](${bboxStr});
+    nw["amenity"~"^(townhall|community_centre|social_facility|school|hospital|clinic|place_of_worship)$"]["name"](${bboxStr});
+    nw["office"="government"]["name"](${bboxStr});
+  );out center qt 25;`;
+
+  const timeoutSig = AbortSignal.timeout(OVERPASS_TIMEOUT_MS);
+  const combinedSignal = params.abortSignal
+    ? AbortSignal.any([timeoutSig, params.abortSignal])
+    : timeoutSig;
 
   try {
     const res = await params.fetchImpl(params.overpassBaseUrl, {
@@ -281,10 +725,11 @@ async function fetchOsmSafePois(params: {
       redirect: "error",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
-        Accept: "application/json",
+        Accept: "application/json, */*",
+        "User-Agent": OSM_USER_AGENT,
       },
       body: `data=${encodeURIComponent(query)}`,
-      signal: AbortSignal.timeout(OVERPASS_TIMEOUT_MS),
+      signal: combinedSignal,
     });
     if (!res.ok) return [];
 
@@ -297,7 +742,6 @@ async function fetchOsmSafePois(params: {
       }>;
     };
 
-    const seenNames = new Set<string>();
     const results: RawPoiCandidate[] = [];
 
     for (const el of json.elements ?? []) {
@@ -310,7 +754,7 @@ async function fetchOsmSafePois(params: {
         typeof lng !== "number" ||
         !Number.isFinite(lat) ||
         !Number.isFinite(lng) ||
-        !nama ||
+        !isMeaningfulPlaceName(nama) ||
         lat < -11.5 ||
         lat > 6.5 ||
         lng < 94.5 ||
@@ -319,42 +763,25 @@ async function fetchOsmSafePois(params: {
         continue;
       }
 
-      const jenis = classifyOsmTags(tags);
+      const jenis = classifyOsmTags(tags, nama);
       if (!jenis) continue;
-
-      const normName = nama.toLowerCase();
-      if (seenNames.has(normName)) continue;
 
       const pt: Titik = { lat: Number(lat.toFixed(5)), lng: Number(lng.toFixed(5)) };
       const jarakKm = haversineKm(params.origin, pt);
-      if (jarakKm < params.minDistKm || jarakKm > 25) continue;
+      if (jarakKm < params.minDistKm || jarakKm > params.maxDistKm) continue;
 
       const brng = bearingDeg(params.origin, pt);
       if (angularDiffDeg(brng, params.safeBearing) > 85) continue;
 
-      seenNames.add(normName);
+      if (params.hazardCenter && originHazardDist !== null) {
+        const candHazardDist = haversineKm(params.hazardCenter, pt);
+        if (candHazardDist < originHazardDist + 1.0) continue;
+      }
+
       results.push({ nama, jenis, titik: pt, jarakKm, bearing: brng });
     }
 
-    // Prioritaskan lapangan/balai-desa/sekolah/faskes lalu terdekat di sektor aman
-    const typeRank: Record<JenisTitikAman, number> = {
-      lapangan: 1,
-      "balai-desa": 2,
-      sekolah: 3,
-      "fasilitas-kesehatan": 4,
-      "tempat-ibadah": 5,
-      "titik-luar-zona": 6,
-    };
-
-    results.sort((a, b) => {
-      const diffA = angularDiffDeg(a.bearing, params.safeBearing);
-      const diffB = angularDiffDeg(b.bearing, params.safeBearing);
-      const scoreA = typeRank[a.jenis] * 2 + diffA / 30 + a.jarakKm / 5;
-      const scoreB = typeRank[b.jenis] * 2 + diffB / 30 + b.jarakKm / 5;
-      return scoreA - scoreB;
-    });
-
-    return results.slice(0, 4);
+    return results;
   } catch {
     return [];
   }
@@ -400,7 +827,10 @@ async function fetchOsrmRoute(params: {
     const res = await params.fetchImpl(url, {
       method: "GET",
       redirect: "error",
-      headers: { Accept: "application/json" },
+      headers: {
+        Accept: "application/json",
+        "User-Agent": OSM_USER_AGENT,
+      },
       signal: AbortSignal.timeout(OSRM_TIMEOUT_MS),
     });
     if (!res.ok) return fallback;
@@ -551,15 +981,15 @@ export function registerEvakuasiRoutes(
       escapeDistKm =
         originHasil.krb.tingkat === 3
           ? mode === "jalan-kaki"
-            ? 6.0
-            : 10.0
+            ? 7.0
+            : 12.0
           : originHasil.krb.tingkat === 2
             ? mode === "jalan-kaki"
-              ? 4.5
-              : 8.0
+              ? 5.5
+              : 9.5
             : mode === "jalan-kaki"
-              ? 3.5
-              : 6.0;
+              ? 4.0
+              : 7.0;
 
       if (krbGunung) {
         // Menjauhi puncak gunung
@@ -606,28 +1036,81 @@ export function registerEvakuasiRoutes(
         : "Lokasi asal berada di luar zona bahaya tinggi; ditampilkan titik kumpul terbuka terdekat sebagai referensi siaga.";
     }
 
-    // 4. Cari kandidat titik kumpul nyata dari OpenStreetMap (Overpass) + fallback sektor aman
-    const searchCenter = destinationPoint(origin, safeBearing, escapeDistKm);
-    const minDistKm = asalDalamZonaBahaya ? 1.2 : 0.4;
+    // 4. Cari kandidat titik kumpul nyata dari OpenStreetMap (Photon Apache-2.0 + Overpass fallback)
+    const hazardCenter = originHasil.krb
+      ? (originHasil.krb.gunung?.titik ?? originHasil.gunungTerdekat[0]?.titik ?? null)
+      : originHasil.pemodelan && focusVolcano
+        ? focusVolcano.titik
+        : null;
 
-    const osmPois = useExternalNetwork
-      ? await fetchOsmSafePois({
-          overpassBaseUrl: service.appConfig.overpassBaseUrl,
-          fetchImpl: externalFetch,
-          origin,
-          searchCenter,
-          searchRadiusM: Math.round(Math.min(4500, Math.max(2000, escapeDistKm * 550))),
-          safeBearing,
-          minDistKm,
-        })
-      : [];
+    const searchCenter = destinationPoint(origin, safeBearing, escapeDistKm * 1.1);
+    const searchRadiusKm = Math.min(10, Math.max(4.5, escapeDistKm * 0.85));
+    const minDistKm = originHasil.krb
+      ? mode === "jalan-kaki"
+        ? 2.0
+        : 3.0
+      : asalDalamZonaBahaya
+        ? 1.2
+        : 0.4;
+    const maxDistKm = mode === "jalan-kaki" ? 18 : 30;
+
+    let rawNamedPois: RawPoiCandidate[] = [];
+    if (useExternalNetwork) {
+      const allowCellCache = !options.externalFetchImpl;
+      // 1. Utamakan OSM Nominatim (patuh 1 req/dtk + cache sel publik 11 km)
+      const nominatimRecords = await fetchNominatimPublicPois({
+        nominatimBaseUrl: service.appConfig.nominatimBaseUrl,
+        fetchImpl: externalFetch,
+        searchCenter,
+        searchRadiusKm,
+        allowCache: allowCellCache,
+      });
+      rawNamedPois = filterPublicPoisForOrigin(nominatimRecords, {
+        origin,
+        hazardCenter,
+        safeBearing,
+        minDistKm,
+        maxDistKm,
+      });
+
+      // 2. Cadangan Photon (1 panggilan sopan) & Overpass hanya bila Nominatim < 4 kandidat
+      if (rawNamedPois.length < 4) {
+        const [photonPois, overpassPois] = await Promise.all([
+          fetchPhotonSafePois({
+            photonBaseUrl: service.appConfig.photonBaseUrl,
+            fetchImpl: externalFetch,
+            origin,
+            hazardCenter,
+            searchCenter,
+            searchRadiusKm,
+            safeBearing,
+            minDistKm,
+            maxDistKm,
+          }),
+          fetchOsmSafePois({
+            overpassBaseUrl: service.appConfig.overpassBaseUrl,
+            fetchImpl: externalFetch,
+            origin,
+            hazardCenter,
+            searchCenter,
+            searchRadiusKm,
+            safeBearing,
+            minDistKm,
+            maxDistKm,
+          }),
+        ]);
+        rawNamedPois = [...rawNamedPois, ...photonPois, ...overpassPois];
+      }
+    }
+
+    const osmPois = rankAndDiversifyPois(rawNamedPois, safeBearing, escapeDistKm, 5);
 
     const fallbackBearings = originHasil.tsunami
       ? [safeBearing, normalizeDeg(safeBearing + 90), normalizeDeg(safeBearing - 90)]
-      : [safeBearing, normalizeDeg(safeBearing + 35), normalizeDeg(safeBearing - 35)];
+      : [safeBearing, normalizeDeg(safeBearing + 30), normalizeDeg(safeBearing - 30)];
 
     const fallbackCandidates: RawPoiCandidate[] = fallbackBearings.map((deg, idx) => {
-      const dist = idx === 0 ? escapeDistKm : escapeDistKm * 1.15;
+      const dist = idx === 0 ? escapeDistKm * 1.25 : idx === 1 ? escapeDistKm * 1.55 : escapeDistKm * 1.85;
       const pt = destinationPoint(origin, deg, dist);
       const arah = degToCompassId(deg);
       return {
@@ -639,60 +1122,73 @@ export function registerEvakuasiRoutes(
       };
     });
 
-    // Gabungkan maks 3 kandidat (prioritaskan 2 POI OSM nyata + 1 fallback sektor aman)
-    const shortlist: RawPoiCandidate[] = [];
-    for (const p of osmPois.slice(0, 2)) shortlist.push(p);
-    for (const fb of fallbackCandidates) {
-      if (shortlist.length >= MAX_VERIFIED_CANDIDATES) break;
-      shortlist.push(fb);
-    }
+    // Antrean kandidat: prioritaskan tempat umum bernama dulu, lalu titik cadangan lebih jauh
+    const verificationQueue: RawPoiCandidate[] = [...osmPois, ...fallbackCandidates];
 
     // 5. Verifikasi kandidat secara BERURUTAN (anti-burst CSIRT) ke MAGMA my-location
-    const evaluated: TitikAmanKandidat[] = [];
-    for (let i = 0; i < shortlist.length; i++) {
-      const cand = shortlist[i]!;
-      let verifiedSafe = false;
-      let zoneSummary = "Belum terverifikasi ke layanan zonasi PVMBG";
+    // Berhenti segera setelah mendapat 3 kandidat yang terverifikasi di luar zona bahaya!
+    const verifiedSafe: TitikAmanKandidat[] = [];
+    const verifiedOther: TitikAmanKandidat[] = [];
+    let checksPerformed = 0;
 
-      if (i > 0 && service.appConfig.magmaMode !== "mock") {
+    for (const cand of verificationQueue) {
+      if (verifiedSafe.length >= TARGET_VERIFIED_CANDIDATES) break;
+      if (checksPerformed >= MAX_MAGMA_VERIFY_CHECKS) break;
+
+      if (checksPerformed > 0 && service.appConfig.magmaMode !== "mock") {
         await new Promise((r) => setTimeout(r, 120));
       }
+      checksPerformed += 1;
+
+      let isSafe = false;
+      let zoneSummary = "Belum terverifikasi ke layanan zonasi PVMBG";
 
       try {
         const destRes = await service.clientInstance.fetchMyLocationLive(cand.titik);
         const evalRes = evaluateDestinationSafety(originHasil, destRes.payload);
-        verifiedSafe = evalRes.safe;
+        isSafe = evalRes.safe;
         zoneSummary = evalRes.summary;
       } catch {
-        verifiedSafe = false;
+        isSafe = false;
         zoneSummary = "Verifikasi zonasi PVMBG sementara tidak tersedia";
       }
 
-      evaluated.push({
+      const item: TitikAmanKandidat = {
         nama: cand.nama,
         jenis: cand.jenis,
         titik: cand.titik,
         jarakGarisLurusKm: cand.jarakKm,
         arahKompas: degToCompassId(cand.bearing),
         derajatKompas: normalizeDeg(cand.bearing),
-        terverifikasiAmanMagma: verifiedSafe,
+        terverifikasiAmanMagma: isSafe,
         ringkasanZonaTujuan: zoneSummary,
-      });
+      };
+
+      if (isSafe) {
+        verifiedSafe.push(item);
+      } else {
+        verifiedOther.push(item);
+      }
     }
 
-    // Urutkan: terverifikasi aman MAGMA dulu -> fasilitas publik bernama -> jarak terdekat
-    evaluated.sort((a, b) => {
-      if (a.terverifikasiAmanMagma !== b.terverifikasiAmanMagma) {
-        return a.terverifikasiAmanMagma ? -1 : 1;
-      }
-      const aNamed = a.jenis !== "titik-luar-zona";
-      const bNamed = b.jenis !== "titik-luar-zona";
-      if (aNamed !== bNamed) return aNamed ? -1 : 1;
-      return a.jarakGarisLurusKm - b.jarakGarisLurusKm;
-    });
+    const sortCandidates = (list: TitikAmanKandidat[]): void => {
+      list.sort((a, b) => {
+        if (a.terverifikasiAmanMagma !== b.terverifikasiAmanMagma) {
+          return a.terverifikasiAmanMagma ? -1 : 1;
+        }
+        const aNamed = a.jenis !== "titik-luar-zona";
+        const bNamed = b.jenis !== "titik-luar-zona";
+        if (aNamed !== bNamed) return aNamed ? -1 : 1;
+        return a.jarakGarisLurusKm - b.jarakGarisLurusKm;
+      });
+    };
 
-    const tujuanUtama = evaluated[0]!;
-    const alternatif = evaluated.slice(1, 3); // Kontrak maxItems: 2
+    // Jika ada kandidat yang terverifikasi di luar zona bahaya, JANGAN tampilkan kandidat tidak terverifikasi
+    const finalList = verifiedSafe.length > 0 ? verifiedSafe : verifiedOther;
+    sortCandidates(finalList);
+
+    const tujuanUtama = finalList[0]!;
+    const alternatif = finalList.slice(1, 3); // Kontrak maxItems: 2
 
     // Selaraskan sektorAman dengan arah terverifikasi bila tsunami/non-gunung menemukan arah aman lebih jelas
     const finalBearing =

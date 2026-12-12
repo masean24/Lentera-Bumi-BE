@@ -262,4 +262,153 @@ describe("Kontrak v0.4 — Peta Layer WMS Resmi pmbgi:* & Jalur ke Titik Aman", 
     expect(resBad.statusCode).toBe(400);
     v02Validator.assertMatches("respons-gagal.schema.json", resBad.json());
   });
+
+  it("POST /api/evakuasi/titik-aman memprioritaskan tempat umum bernama dari Photon OSM & hanya mengembalikan kandidat terverifikasi aman MAGMA", async () => {
+    const ctx = await createTestApp({
+      evakuasiFetchImpl: async (input) => {
+        const u = String(input);
+        if (u.includes("photon.komoot.io")) {
+          // 1 POI di dalam KRB mock Merapi (-7.62, 110.50 -> unsafe) + 3 POI di luar KRB mock (lat < -7.76 -> safe!)
+          return new Response(
+            JSON.stringify({
+              features: [
+                {
+                  geometry: { coordinates: [110.5, -7.62] },
+                  properties: {
+                    name: "Balai Desa Dalam KRB",
+                    osm_key: "amenity",
+                    osm_value: "townhall",
+                  },
+                },
+                {
+                  geometry: { coordinates: [110.52, -7.77] },
+                  properties: {
+                    name: "Kantor Desa Selo Martani",
+                    osm_key: "office",
+                    osm_value: "government",
+                  },
+                },
+                {
+                  geometry: { coordinates: [110.55, -7.78] },
+                  properties: {
+                    name: "Lapangan Wedomartani",
+                    osm_key: "leisure",
+                    osm_value: "park",
+                  },
+                },
+                {
+                  geometry: { coordinates: [110.58, -7.79] },
+                  properties: {
+                    name: "Puskesmas Kalasan",
+                    osm_key: "amenity",
+                    osm_value: "clinic",
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (u.includes("overpass")) {
+          return new Response("Timeout", { status: 504 });
+        }
+        return new Response(
+          JSON.stringify({
+            code: "Ok",
+            routes: [
+              {
+                distance: 14200,
+                duration: 1320,
+                geometry: {
+                  type: "LineString",
+                  coordinates: [
+                    [110.44, -7.58],
+                    [110.48, -7.68],
+                    [110.52, -7.77],
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    cleanups.push(async () => {
+      await ctx.app.close();
+      await ctx.repo.close();
+    });
+
+    const res = await ctx.app.inject({
+      method: "POST",
+      url: "/api/evakuasi/titik-aman",
+      payload: { lat: -7.58, lng: 110.44, mode: "kendaraan" },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    v04Validator.assertMatches("POST.evakuasi.titik-aman.schema.json", body);
+
+    const semua = [body.data.tujuanUtama, ...body.data.alternatif];
+    expect(semua.length).toBe(3);
+    // Semua kandidat harus tempat umum bernama DAN terverifikasi aman di MAGMA!
+    for (const k of semua) {
+      expect(k.terverifikasiAmanMagma).toBe(true);
+      expect(k.jenis).not.toBe("titik-luar-zona");
+    }
+    expect(semua.some((k: { nama: string }) => k.nama === "Balai Desa Dalam KRB")).toBe(false);
+  });
+
+  it("GET /api/darurat/kontak mengembalikan nomor BPBD terverifikasi berdasarkan kodeKabupaten (4/6 digit), nama kabupaten, atau fallback BPBD provinsi", async () => {
+    const ctx = await createTestApp();
+    cleanups.push(async () => {
+      await ctx.app.close();
+      await ctx.repo.close();
+    });
+
+    // 1. Berdasarkan idKecamatan 6 digit (340409 Cangkringan -> 3404 Sleman + 34 DIY)
+    const rSleman = await ctx.app.inject({
+      method: "GET",
+      url: "/api/darurat/kontak?kodeKabupaten=340409",
+    });
+    expect(rSleman.statusCode).toBe(200);
+    const bSleman = rSleman.json();
+    expect(bSleman.data.bpbdKabupaten?.nama).toBe("BPBD Kabupaten Sleman");
+    expect(bSleman.data.bpbdKabupaten?.telepon).toBe("0821-2510-1212");
+    expect(bSleman.data.bpbdProvinsi?.nama).toBe("BPBD Provinsi DI Yogyakarta");
+    expect(bSleman.data.daruratNasional.map((x: { telepon: string }) => x.telepon)).toEqual([
+      "112",
+      "117",
+      "115",
+      "119",
+    ]);
+
+    // 2. Berdasarkan nama kabupaten dari hasil POST /api/cek-lokasi (tanpa kode)
+    const rFlotim = await ctx.app.inject({
+      method: "GET",
+      url: "/api/darurat/kontak?kabupaten=KABUPATEN%20FLORES%20TIMUR",
+    });
+    expect(rFlotim.statusCode).toBe(200);
+    const bFlotim = rFlotim.json();
+    expect(bFlotim.data.bpbdKabupaten?.nama).toBe("BPBD Kabupaten Flores Timur");
+    expect(bFlotim.data.bpbdProvinsi?.nama).toBe("BPBD Provinsi Nusa Tenggara Timur");
+
+    // 3. Kabupaten belum terdaftar -> bpbdKabupaten null, tetap ada bpbdProvinsi + nasional (0 nomor karangan)
+    const rFallback = await ctx.app.inject({
+      method: "GET",
+      url: "/api/darurat/kontak?kabupaten=KABUPATEN%20AGAM&provinsi=SUMATERA%20BARAT",
+    });
+    expect(rFallback.statusCode).toBe(200);
+    const bFallback = rFallback.json();
+    expect(bFallback.data.bpbdKabupaten).toBeNull();
+    expect(bFallback.data.bpbdProvinsi?.nama).toBe("BPBD Provinsi Sumatera Barat");
+    expect(bFallback.data.daruratNasional.length).toBe(4);
+
+    // 4. Parameter tidak sah ditolak 400
+    const rBad = await ctx.app.inject({
+      method: "GET",
+      url: "/api/darurat/kontak?kodeKabupaten=abc-hack",
+    });
+    expect(rBad.statusCode).toBe(400);
+    v02Validator.assertMatches("respons-gagal.schema.json", rBad.json());
+  });
 });

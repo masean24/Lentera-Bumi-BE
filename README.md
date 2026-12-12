@@ -77,7 +77,8 @@ Warga di sekitar gunung api, zona rawan gerakan tanah, atau daerah rawan gempa m
 | :--- | :--- | :--- |
 | `GET /api/peta/layer` | 7 layer resmi `pmbgi:*` WMS PVMBG (`0` kuota `/api/v2`) | Daftar 7 layer resmi (`KRB_GA_2023_KSP`, `ga_rek`, `zkgt_indonesia`, `krb_gempa_bumi_indonesia`, `krb_tsunami_indonesia`, `peta_potensi_tsunami_indonesia`, `prakiraan_{YYYY}_{M}` dengan fallback otomatis bulan lalu) |
 | `GET /api/peta/wms` | `/api/public/geohazard/map-layer/wms` (`GetLegendGraphic`) | Proxy legenda PNG ter-cache **24 jam** + `X-Diperbarui-Sumber` + `ETag`/`304`; menolak `GetCapabilities`, `GetMap`, `GetFeatureInfo`, dan layer di luar whitelist `pmbgi:*` |
-| `POST /api/evakuasi/titik-aman` | `/api/public/geohazard/my-location`, `/v2/volcano/vona/filter`, OSRM/Overpass (OSM, `OSRM_BASE_URL` self-hostable) | **Nol cache & nol log koordinat** (`Cache-Control: no-store`); hitung sektor aman menjauhi puncak/pantai & menghindari arah abu VONA aktif, verifikasi maks. 3 kandidat ke `my-location` secara berurutan, rute OSRM + fallback `garis-kompas`, serta disclaimer bukan jalur resmi BPBD/BNPB |
+| `POST /api/evakuasi/titik-aman` | `/api/public/geohazard/my-location`, `/v2/volcano/vona/filter`, OSM Nominatim + Photon/Overpass + OSRM (`BSD-2-Clause`, seluruhnya self-hostable) | **Nol cache & nol log koordinat** (`Cache-Control: no-store`); hitung sektor aman menjauhi puncak/pantai & menghindari arah abu VONA aktif, temukan tempat umum bernama via OSM Nominatim (patuh `<= 1 req/dtk`) + cadangan Photon/Overpass, verifikasi seluruh kandidat secara berurutan ke `my-location` MAGMA (hanya kandidat terverifikasi aman yang dikembalikan), rute OSRM + fallback `garis-kompas`, serta disclaimer bukan jalur resmi BPBD/BNPB |
+| `GET /api/darurat/kontak` | Direktori resmi BPBD (`.go.id`) & layanan darurat nasional (`112/117/115/119`) | Nomor BPBD kabupaten & provinsi terverifikasi berdasarkan `?kodeKabupaten=` (4/6 digit BPS sesuai MAGMA), `?kabupaten=`, atau `?provinsi=`; tanpa koordinat & `0` kuota MAGMA |
 
 ---
 
@@ -143,7 +144,7 @@ Templat reverse proxy HTTPS tersedia di [`Caddyfile`](Caddyfile).
 ```bash
 npm run typecheck      # Pengecekan tipe TypeScript ketat (exit 0)
 npm run build          # Kompilasi produksi ke dist/ (exit 0)
-npm test               # Vitest: 7 suite, 27 skenario (100% 18 JSON Schema v0.2.1 + 3 JSON Schema v0.4 Ajv2020, v0.3, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge)
+npm test               # Vitest: 7 suite, 29 skenario (100% 18 JSON Schema v0.2.1 + 3 JSON Schema v0.4 Ajv2020, v0.3, kontak BPBD, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge)
 npm audit --omit=dev   # Audit dependensi produksi: found 0 vulnerabilities (0 High/Critical)
 ```
 

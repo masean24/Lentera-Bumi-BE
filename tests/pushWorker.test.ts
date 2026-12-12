@@ -119,6 +119,10 @@ describe("PushWorker — 4 Jenis Kabar (incl. R15 CAP publik), Deduplikasi, 410 
     // Verifikasi ke-4 jenis kabar benar-benar terkirim!
     const tags = sentPayloads.map((s) => String(s.payload.tag));
     expect(tags.some((t) => t.startsWith("level-MER-3"))).toBe(true);
+    const merPush = sentPayloads.find((s) => String(s.payload.tag).startsWith("level-MER-3"));
+    expect(merPush?.payload.tautan).toBe("/rumah");
+    expect(String(merPush?.payload.isi)).toContain("Mode Siap mengungsi aktif");
+    expect(String(merPush?.payload.isi)).toContain("Level III (Siaga)");
     expect(tags.some((t) => t.startsWith("gempa-"))).toBe(true);
     expect(tags.some((t) => t.startsWith("gt-"))).toBe(true);
     expect(tags.some((t) => t.startsWith("ven-"))).toBe(true);

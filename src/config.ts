@@ -28,7 +28,9 @@ export interface AppConfig {
   internalProxySecret: string;
   magmaImageHosts: string[];
   osrmBaseUrl: string;
+  nominatimBaseUrl: string;
   overpassBaseUrl: string;
+  photonBaseUrl: string;
   includeKameraInDetail: boolean;
   enablePushWorker: boolean;
   pushAuthPollIntervalMs: number;
@@ -127,6 +129,14 @@ const rawEnvSchema = z.object({
       message: "OSRM_BASE_URL harus berupa URL HTTP/HTTPS",
     })
     .default("https://router.project-osrm.org"),
+  NOMINATIM_BASE_URL: z
+    .string()
+    .trim()
+    .url()
+    .refine((u) => u.startsWith("https://") || u.startsWith("http://"), {
+      message: "NOMINATIM_BASE_URL harus berupa URL HTTP/HTTPS",
+    })
+    .default("https://nominatim.openstreetmap.org/search"),
   OVERPASS_BASE_URL: z
     .string()
     .trim()
@@ -135,6 +145,14 @@ const rawEnvSchema = z.object({
       message: "OVERPASS_BASE_URL harus berupa URL HTTP/HTTPS",
     })
     .default("https://overpass-api.de/api/interpreter"),
+  PHOTON_BASE_URL: z
+    .string()
+    .trim()
+    .url()
+    .refine((u) => u.startsWith("https://") || u.startsWith("http://"), {
+      message: "PHOTON_BASE_URL harus berupa URL HTTP/HTTPS",
+    })
+    .default("https://photon.komoot.io/api"),
   INCLUDE_KAMERA_IN_DETAIL: z.string().optional(),
   ENABLE_PUSH_WORKER: z.string().optional(),
   PUSH_AUTH_POLL_INTERVAL_MS: z.coerce.number().int().min(10000).default(240000),
@@ -164,7 +182,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     INTERNAL_PROXY_SECRET: env.INTERNAL_PROXY_SECRET ?? "",
     MAGMA_IMAGE_HOSTS: env.MAGMA_IMAGE_HOSTS,
     OSRM_BASE_URL: env.OSRM_BASE_URL || undefined,
+    NOMINATIM_BASE_URL: env.NOMINATIM_BASE_URL || undefined,
     OVERPASS_BASE_URL: env.OVERPASS_BASE_URL || undefined,
+    PHOTON_BASE_URL: env.PHOTON_BASE_URL || undefined,
     INCLUDE_KAMERA_IN_DETAIL: env.INCLUDE_KAMERA_IN_DETAIL,
     ENABLE_PUSH_WORKER: env.ENABLE_PUSH_WORKER,
     PUSH_AUTH_POLL_INTERVAL_MS: env.PUSH_AUTH_POLL_INTERVAL_MS || undefined,
@@ -247,7 +267,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       "magma.esdm.go.id",
     ]).map((h) => h.toLowerCase()),
     osrmBaseUrl: parsed.OSRM_BASE_URL.replace(/\/+$/, ""),
+    nominatimBaseUrl: parsed.NOMINATIM_BASE_URL.replace(/\/+$/, ""),
     overpassBaseUrl: parsed.OVERPASS_BASE_URL.replace(/\/+$/, ""),
+    photonBaseUrl: parsed.PHOTON_BASE_URL.replace(/\/+$/, ""),
     includeKameraInDetail: parseBool(parsed.INCLUDE_KAMERA_IN_DETAIL, false),
     enablePushWorker: parseBool(parsed.ENABLE_PUSH_WORKER, true),
     pushAuthPollIntervalMs: parsed.PUSH_AUTH_POLL_INTERVAL_MS,
