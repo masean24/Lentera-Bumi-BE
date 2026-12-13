@@ -128,11 +128,23 @@ Lengkapi `.env` lokal sesuai [`.env.example`](.env.example):
 
 Menjalankan server:
 ```bash
-npm run dev     # mode pengembangan (port 4000)
+npm run dev     # mode pengembangan (port 4000; tanpa kredensial MAGMA, set MAGMA_MODE=mock)
 # atau build produksi:
 npm run build
 npm start
 ```
+
+### Mode Arsip Snapshot Fallback (Evaluasi Juri & Pasca-Nonaktif API Key)
+Sesuai **Ketentuan Teknis 2.10 & 8.4** serta arahan panitia (13 Des 2026):
+- Saat `MAGMA_MODE=live` dan `ARCHIVE_FALLBACK_ENABLED=true` (default aktif di produksi & pengembangan), backend selalu mengambil data live MAGMA terlebih dahulu.
+- Jika server MAGMA tidak terjangkau atau API key dinonaktifkan setelah masa pengembangan, backend otomatis:
+  1. Menyajikan arsip cache asli terakhir dari database (`cache_entries`) dengan `meta.basi: true` + timestamp asli sumber agar Frontend menampilkan label **"Data lama"**.
+  2. Mempertahankan `cache_entries` (menunda pembersihan > 7 hari) dan menghentikan pengiriman notifikasi push dari data basi.
+  3. Untuk cold-start tanpa isi cache (mis. uji lokal juri tanpa kredensial), menyajikan arsip contoh terstruktur dengan `meta.basi: true` tanpa mengotori tabel cache.
+- Untuk menghangatkan arsip cache DB sebelum API key dinonaktifkan:
+  ```bash
+  WARM_BASE_URL=https://lenterabumi.web.id npm run snapshot:warm
+  ```
 
 ### Self-Host Open Source dengan Docker Compose
 Untuk menjalankan backend beserta PostgreSQL 16 lokal secara penuh:
@@ -148,7 +160,7 @@ Templat reverse proxy HTTPS tersedia di [`Caddyfile`](Caddyfile).
 ```bash
 npm run typecheck      # Pengecekan tipe TypeScript ketat (exit 0)
 npm run build          # Kompilasi produksi ke dist/ (exit 0)
-npm test               # Vitest: 9 suite, 42 skenario (100% 18 JSON Schema v0.2.1 + 3 JSON Schema v0.4 Ajv2020, v0.3, v0.5–v0.6.1 BMKG + poligon CAP & Atom feed, multi-rumah push maks. 3/perangkat, kontak BPBD, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge, & audit fixes v0.6.1)
+npm test               # Vitest: 10 suite, 45 skenario (100% 18 JSON Schema v0.2.1 + 3 JSON Schema v0.4 Ajv2020, v0.3, v0.5–v0.6.2 BMKG + poligon CAP & Atom feed, multi-rumah push maks. 3/perangkat, kontak BPBD, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge, audit fixes v0.6.1, & arsip snapshot fallback v0.6.2)
 npm audit              # Audit seluruh dependensi (prod + dev): found 0 vulnerabilities
 npm audit --omit=dev   # Audit dependensi produksi: found 0 vulnerabilities (0 High/Critical)
 ```

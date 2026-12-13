@@ -261,8 +261,11 @@ export class PushWorker {
       const inactiveRemoved = await repo.purgeInactiveSubscriptions(cutoff90d);
       subscriptionsDeleted += inactiveRemoved;
 
-      const cutoffCache7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-      await repo.purgeExpiredCache(cutoffCache7d);
+      // Pertahankan arsip cache DB saat sumber MAGMA sedang tidak tersedia / kredensial nonaktif
+      if (!this.service.clientInstance.isUpstreamDegraded()) {
+        const cutoffCache7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+        await repo.purgeExpiredCache(cutoffCache7d);
+      }
 
       return { notificationsSent, subscriptionsDeleted, slowdownActive };
     } finally {
@@ -431,6 +434,11 @@ export class PushWorker {
     const repo = this.service.repository;
     const { entries, meta } = await this.service.getVolcanoMaster();
 
+    // Jangan kirim notifikasi perubahan status dari data arsip/kedaluwarsa (meta.basi = true)
+    if (meta.basi) {
+      return { sent: 0, deleted: 0 };
+    }
+
     const currentSnapshot: Record<string, number> = {};
     for (const e of entries) {
       currentSnapshot[normalizeVolcanoNameKey(e.ringkas.nama)] = e.ringkas.level.angka;
@@ -513,6 +521,10 @@ export class PushWorker {
       },
     );
 
+    if (eqRes.meta.basi) {
+      return { sent: 0, deleted: 0 };
+    }
+
     const inner = (eqRes.payload.data ?? eqRes.payload) as Record<string, unknown>;
     if (!inner || !inner.id) return { sent: 0, deleted: 0 };
 
@@ -568,6 +580,10 @@ export class PushWorker {
         staleThresholdMs: 6 * 60 * 60 * 1000,
       },
     );
+    if (gmRes.meta.basi) {
+      return { sent: 0, deleted: 0 };
+    }
+
     const pag = normalizePagA<Record<string, unknown>>(gmRes.payload, 1);
     const firstRaw = pag.items[0];
     if (!firstRaw) return { sent: 0, deleted: 0 };

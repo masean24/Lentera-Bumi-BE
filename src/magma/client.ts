@@ -32,8 +32,9 @@ import { buildMeta, toWibIso } from "./normalizers.js";
 const MAGMA_PROVIDER = "magma";
 const MIN_UPSTREAM_INTERVAL_MS = 3_500; // Ketentuan Teknis 3.4: larangan polling < 3 detik
 const LOGIN_COOLDOWN_MS = 60 * 60 * 1000; // Batas resmi: maks 1 login sukses / jam
-const CIRCUIT_BREAKER_MS = 15 * 60 * 1000; // Tahan retry pada 401/403 agar tidak bakar kuota 10 gagal/jam
+const CIRCUIT_BREAKER_MS = 30 * 60 * 1000; // Tahan retry 30 menit pada 401/403 (<= 2/jam, jauh di bawah 10 gagal/jam)
 const UPSTREAM_TIMEOUT_MS = 12_000;
+const ARCHIVE_FALLBACK_ISO = "2026-12-13T18:00:00+07:00";
 
 export interface CachedFetchResult<T> {
   payload: T;
@@ -113,7 +114,12 @@ export class MagmaClient {
   private readonly lastUpstreamCallAt = new Map<string, number>();
   private readonly myLocationQueue = new SlidingWindowQueue(40);
   private rateLimitCooldownUntilMs = 0;
+  private upstreamAuthDegradedUntilMs = 0;
   private envSeedTokenConsumed = false;
+
+  public isUpstreamDegraded(): boolean {
+    return Date.now() < this.upstreamAuthDegradedUntilMs;
+  }
 
   constructor(params: {
     config: AppConfig;
@@ -230,6 +236,10 @@ export class MagmaClient {
       if (record.circuitOpenUntil) {
         const openUntilMs = Date.parse(record.circuitOpenUntil);
         if (!Number.isNaN(openUntilMs) && openUntilMs > now) {
+          this.upstreamAuthDegradedUntilMs = Math.max(
+            this.upstreamAuthDegradedUntilMs,
+            openUntilMs,
+          );
           throw new AppError(
             503,
             "SUMBER_TIDAK_TERSEDIA",
@@ -291,7 +301,12 @@ export class MagmaClient {
       }
 
       if (res.status === 401 || res.status === 403) {
-        const openUntil = new Date(now + CIRCUIT_BREAKER_MS).toISOString();
+        const openUntilMs = now + CIRCUIT_BREAKER_MS;
+        const openUntil = new Date(openUntilMs).toISOString();
+        this.upstreamAuthDegradedUntilMs = Math.max(
+          this.upstreamAuthDegradedUntilMs,
+          openUntilMs,
+        );
         await this.repo.recordAuthFailure(
           MAGMA_PROVIDER,
           openUntil,
@@ -299,7 +314,7 @@ export class MagmaClient {
         );
         this.logger.error(
           { status: res.status, endpoint: "/api/login/stakeholder" },
-          "Autentikasi MAGMA ditolak; circuit-breaker diaktifkan 15 menit",
+          "Autentikasi MAGMA ditolak; circuit-breaker diaktifkan 30 menit",
         );
         throw new AppError(
           503,
@@ -310,7 +325,12 @@ export class MagmaClient {
 
       if (res.status === 429) {
         const retrySec = this.parseRetryAfterSeconds(res.headers.get("retry-after"));
-        const openUntil = new Date(now + retrySec * 1000).toISOString();
+        const openUntilMs = now + retrySec * 1000;
+        const openUntil = new Date(openUntilMs).toISOString();
+        this.upstreamAuthDegradedUntilMs = Math.max(
+          this.upstreamAuthDegradedUntilMs,
+          openUntilMs,
+        );
         await this.repo.recordAuthFailure(
           MAGMA_PROVIDER,
           openUntil,
@@ -377,6 +397,7 @@ export class MagmaClient {
         expiresAtIso,
         new Date(now).toISOString(),
       );
+      this.upstreamAuthDegradedUntilMs = 0;
       this.logger.info(
         { endpoint: "/api/login/stakeholder", expiresAt: expiresAtIso },
         "Login MAGMA berhasil dan token tersimpan terenkripsi (AES-256-GCM)",
@@ -402,6 +423,14 @@ export class MagmaClient {
         }
         return this.performLiveAuthRequest<T>(apiPath, query);
       },
+      () => {
+        if (!this.config.archiveFallbackEnabled) return null;
+        try {
+          return this.resolveMockV2(apiPath, query) as T;
+        } catch {
+          return null;
+        }
+      },
     );
   }
 
@@ -412,36 +441,50 @@ export class MagmaClient {
     apiPath: string,
     policy: FetchPolicy,
   ): Promise<CachedFetchResult<string>> {
-    return this.fetchWithCache<string>(policy, async () => {
-      if (this.config.magmaMode === "mock") {
-        return this.resolveMockCapXml(apiPath);
-      }
-      const url = `${this.config.magmaBaseUrl}${apiPath}`;
-      const res = await this.fetchImpl(url, {
-        method: "GET",
-        headers: { Accept: "application/xml, application/atom+xml, text/xml" },
-        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-      });
-      if (!res.ok) {
-        throw new AppError(
-          res.status === 404 ? 404 : 503,
-          res.status === 404 ? "TIDAK_DITEMUKAN" : "SUMBER_TIDAK_TERSEDIA",
-          "Feed peringatan CAP MAGMA tidak tersedia.",
-        );
-      }
-      return res.text();
-    });
+    return this.fetchWithCache<string>(
+      policy,
+      async () => {
+        if (this.config.magmaMode === "mock") {
+          return this.resolveMockCapXml(apiPath);
+        }
+        const url = `${this.config.magmaBaseUrl}${apiPath}`;
+        const res = await this.fetchImpl(url, {
+          method: "GET",
+          headers: { Accept: "application/xml, application/atom+xml, text/xml" },
+          signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        });
+        if (!res.ok) {
+          throw new AppError(
+            res.status === 404 ? 404 : 503,
+            res.status === 404 ? "TIDAK_DITEMUKAN" : "SUMBER_TIDAK_TERSEDIA",
+            "Feed peringatan CAP MAGMA tidak tersedia.",
+          );
+        }
+        return res.text();
+      },
+      () => {
+        if (!this.config.archiveFallbackEnabled) return null;
+        try {
+          return this.resolveMockCapXml(apiPath);
+        } catch {
+          return null;
+        }
+      },
+    );
   }
 
   /**
    * GET /api/public/geohazard/my-location?lat=&lng=
    * PRD R4: DILARANG KERAS masuk cache, DB, ataupun log!
    * Quirk #15: antrean <= 40 req/detik menuju batas 60 req/detik per IP MAGMA.
+   * Endpoint ini publik (tanpa API key); bila server publik PVMBG tetap tidak terjangkau
+   * dan ARCHIVE_FALLBACK_ENABLED=true, kembalikan arsip contoh dengan meta.basi=true.
    */
   public async fetchMyLocationLive(titik: Titik): Promise<{
     payload: Record<string, unknown>;
     meta: Meta;
   }> {
+    let usedArchiveFallback = false;
     const payload = await this.myLocationQueue.run(async () => {
       if (this.config.magmaMode === "mock") {
         return getMockMyLocation(titik.lat, titik.lng);
@@ -463,6 +506,10 @@ export class MagmaClient {
           { err: createRedactedErrorSummary(err), endpoint: "/api/public/geohazard/my-location" },
           "Gagal menghubungi layanan cek lokasi MAGMA",
         );
+        if (this.config.archiveFallbackEnabled) {
+          usedArchiveFallback = true;
+          return getMockMyLocation(titik.lat, titik.lng);
+        }
         throw new AppError(
           503,
           "SUMBER_TIDAK_TERSEDIA",
@@ -479,6 +526,14 @@ export class MagmaClient {
         );
       }
       if (!res.ok) {
+        if (this.config.archiveFallbackEnabled) {
+          this.logger.warn(
+            { status: res.status, endpoint: "/api/public/geohazard/my-location" },
+            "Layanan my-location MAGMA gagal; menyajikan arsip contoh dengan meta.basi=true",
+          );
+          usedArchiveFallback = true;
+          return getMockMyLocation(titik.lat, titik.lng);
+        }
         throw new AppError(
           503,
           "SUMBER_TIDAK_TERSEDIA",
@@ -492,9 +547,9 @@ export class MagmaClient {
     return {
       payload,
       meta: buildMeta({
-        diperbaruiSumber: nowIso,
-        diambil: nowIso,
-        basi: false,
+        diperbaruiSumber: usedArchiveFallback ? ARCHIVE_FALLBACK_ISO : nowIso,
+        diambil: usedArchiveFallback ? ARCHIVE_FALLBACK_ISO : nowIso,
+        basi: usedArchiveFallback,
         tautanSumber: "https://magma.esdm.go.id",
       }),
     };
@@ -503,6 +558,7 @@ export class MagmaClient {
   private async fetchWithCache<T>(
     policy: FetchPolicy,
     fetcher: () => Promise<T>,
+    archiveFallback?: () => T | null,
   ): Promise<CachedFetchResult<T>> {
     const now = Date.now();
     const cached = await this.repo.getCache(policy.cacheKey);
@@ -611,6 +667,28 @@ export class MagmaClient {
             }),
             fromCache: true,
           };
+        }
+
+        // Layer 3 (arahan panitia 13 Des 2026): bila cache DB belum ada & ARCHIVE_FALLBACK_ENABLED=true,
+        // sajikan example/archive response dengan meta.basi=true (TIDAK disimpan ke DB cache agar pemulihan live instan).
+        if (archiveFallback) {
+          const fallbackPayload = archiveFallback();
+          if (fallbackPayload !== null) {
+            this.logger.warn(
+              { cacheKey: policy.cacheKey, err: createRedactedErrorSummary(err) },
+              "Upstream MAGMA gagal dan cache DB kosong; menyajikan arsip contoh dengan meta.basi=true",
+            );
+            return {
+              payload: fallbackPayload,
+              meta: buildMeta({
+                diperbaruiSumber: ARCHIVE_FALLBACK_ISO,
+                diambil: ARCHIVE_FALLBACK_ISO,
+                basi: true,
+                tautanSumber: policy.tautanSumber ?? "https://magma.esdm.go.id",
+              }),
+              fromCache: true,
+            };
+          }
         }
 
         if (err instanceof AppError) throw err;

@@ -1,6 +1,6 @@
 {
   "name": "lentera-bumi-backend",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Backend proxy, cache, normalizer, dan Push Worker untuk Lentera Bumi (MAGMA API Hackathon 2026)",
   "private": true,
   "type": "module",
@@ -15,6 +15,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "nda:purge": "tsx scripts/nda-purge.ts",
+    "snapshot:warm": "tsx scripts/warm-cache.ts",
     "vapid:generate": "node -e \"import('web-push').then(m => console.log(JSON.stringify(m.default.generateVAPIDKeys(), null, 2)))\""
   },
   "dependencies": {

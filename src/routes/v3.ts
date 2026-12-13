@@ -256,6 +256,16 @@ export function registerV3Routes(app: FastifyInstance, service: MagmaService): v
       }
     }
 
+    // Fallback arsip dari cache bulk VAR (seluruh 69 gunung) bila /var/:kode belum ter-cache saat API nonaktif
+    if (allRawVarItems.length === 0) {
+      const bulkVars = await service.getAllLatestVars().catch(() => null);
+      const fromBulk = bulkVars?.byCode.get(kode);
+      if (fromBulk) {
+        appendUniqueVars([fromBulk]);
+        if (bulkVars?.meta.basi) anyVarBasi = true;
+      }
+    }
+
     const varItems = allRawVarItems.filter((v) => {
       const tgl = extractVarDate(v);
       return !tgl || tgl >= cutoffDateStr;
@@ -380,7 +390,7 @@ export function registerV3Routes(app: FastifyInstance, service: MagmaService): v
       throw new AppError(400, "MASUKAN_TIDAK_SAH", "Kode gunung api tidak valid.");
     }
     const kode = parsed.data.kode.toUpperCase();
-    const { entries } = await service.getVolcanoMaster();
+    const { entries, meta: masterMeta } = await service.getVolcanoMaster();
     if (!entries.some((e) => e.ringkas.kode === kode)) {
       throw new AppError(
         404,
@@ -389,9 +399,23 @@ export function registerV3Routes(app: FastifyInstance, service: MagmaService): v
       );
     }
 
-    const { kamera, meta } = await service.getVolcanoCameras(kode);
-    const response: Respons<KameraPengamatan[]> = { data: kamera, meta };
-    return reply.status(200).send(response);
+    try {
+      const { kamera, meta } = await service.getVolcanoCameras(kode);
+      const response: Respons<KameraPengamatan[]> = { data: kamera, meta };
+      return reply.status(200).send(response);
+    } catch (err) {
+      if (
+        service.appConfig.archiveFallbackEnabled &&
+        !(err instanceof AppError && err.statusCode === 404)
+      ) {
+        const response: Respons<KameraPengamatan[]> = {
+          data: [],
+          meta: { ...masterMeta, basi: true },
+        };
+        return reply.status(200).send(response);
+      }
+      throw err;
+    }
   });
 
   // 3a. GET /api/gunung-api/:kode/laporan?halaman=1 (&dari=&sampai= UTC)
@@ -728,7 +752,7 @@ export function registerV3Routes(app: FastifyInstance, service: MagmaService): v
     }
 
     const kode = parsed.data.kode.toUpperCase();
-    const { entries } = await service.getVolcanoMaster();
+    const { entries, meta: masterMeta } = await service.getVolcanoMaster();
     const master = entries.find((e) => e.ringkas.kode === kode);
     if (!master) {
       throw new AppError(404, "TIDAK_DITEMUKAN", `Gunung api ${kode} tidak ditemukan.`);
@@ -740,16 +764,40 @@ export function registerV3Routes(app: FastifyInstance, service: MagmaService): v
     const endStr = formatUtcDate(endDate);
 
     // Jangan kirim end_date=today karena MAGMA memvalidasi end_date < today (422)
-    const res = await service.clientInstance.fetchAuthJson<unknown>(
-      "/api/v2/volcano/vona/filter",
-      { code: kode, start_date: startStr, page: 1 },
-      {
-        cacheKey: `v2:volcano:vona:mawar-abu:${kode}`,
-        ttlMs: 24 * HOUR, // Cache 24 jam per gunung
-        staleThresholdMs: 24 * HOUR,
-        tautanSumber: "https://magma.esdm.go.id/v1/vona",
-      },
-    );
+    let res;
+    try {
+      res = await service.clientInstance.fetchAuthJson<unknown>(
+        "/api/v2/volcano/vona/filter",
+        { code: kode, start_date: startStr, page: 1 },
+        {
+          cacheKey: `v2:volcano:vona:mawar-abu:${kode}`,
+          ttlMs: 24 * HOUR, // Cache 24 jam per gunung
+          staleThresholdMs: 24 * HOUR,
+          tautanSumber: "https://magma.esdm.go.id/v1/vona",
+        },
+      );
+    } catch (err) {
+      if (
+        service.appConfig.archiveFallbackEnabled &&
+        !(err instanceof AppError && err.statusCode === 404)
+      ) {
+        const emptyData: MawarAbuData = {
+          kode,
+          nama: master.ringkas.nama,
+          periodeMulai: startStr,
+          periodeSelesai: endStr,
+          totalVona: 0,
+          distribusiArah: [],
+          distribusiWarna: [],
+        };
+        const response: Respons<MawarAbuData> = {
+          data: emptyData,
+          meta: { ...masterMeta, basi: true, tautanSumber: "https://magma.esdm.go.id/v1/vona" },
+        };
+        return reply.status(200).send(response);
+      }
+      throw err;
+    }
 
     const pag1 = normalizePagA<Record<string, unknown>>(res.payload, 1);
     const allVonaItems: Array<Record<string, unknown>> = [];
@@ -826,6 +874,8 @@ export function registerV3Routes(app: FastifyInstance, service: MagmaService): v
       dbDriver: service.repository.driverName,
       uptimeSeconds: Math.floor((Date.now() - startedAtMs) / 1000),
       waktu: toWibIso(),
+      arsipFallbackAktif: service.appConfig.archiveFallbackEnabled,
+      sumberTerganggu: service.clientInstance.isUpstreamDegraded(),
     };
     return reply.header("Cache-Control", "no-store").status(200).send(data);
   });

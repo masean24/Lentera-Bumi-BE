@@ -369,6 +369,8 @@ export interface KesehatanData {
   dbDriver: "postgres" | "sqlite";
   uptimeSeconds: number;
   waktu: string;
+  arsipFallbackAktif?: boolean;
+  sumberTerganggu?: boolean;
 }
 
 // ============================================================================

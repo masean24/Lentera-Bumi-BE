@@ -37,6 +37,7 @@ export interface AppConfig {
   publicSiteUrl: string;
   includeKameraInDetail: boolean;
   enablePushWorker: boolean;
+  archiveFallbackEnabled: boolean;
   pushAuthPollIntervalMs: number;
   pushCapPollIntervalMs: number;
 }
@@ -191,6 +192,7 @@ const rawEnvSchema = z.object({
     .default("https://lenterabumi.web.id"),
   INCLUDE_KAMERA_IN_DETAIL: z.string().optional(),
   ENABLE_PUSH_WORKER: z.string().optional(),
+  ARCHIVE_FALLBACK_ENABLED: z.string().optional(),
   PUSH_AUTH_POLL_INTERVAL_MS: z.coerce.number().int().min(10000).default(240000),
   PUSH_CAP_POLL_INTERVAL_MS: z.coerce.number().int().min(10000).default(60000),
 });
@@ -227,6 +229,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     PUBLIC_SITE_URL: env.PUBLIC_SITE_URL || undefined,
     INCLUDE_KAMERA_IN_DETAIL: env.INCLUDE_KAMERA_IN_DETAIL,
     ENABLE_PUSH_WORKER: env.ENABLE_PUSH_WORKER,
+    ARCHIVE_FALLBACK_ENABLED: env.ARCHIVE_FALLBACK_ENABLED,
     PUSH_AUTH_POLL_INTERVAL_MS: env.PUSH_AUTH_POLL_INTERVAL_MS || undefined,
     PUSH_CAP_POLL_INTERVAL_MS: env.PUSH_CAP_POLL_INTERVAL_MS || undefined,
   });
@@ -316,6 +319,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     publicSiteUrl: parsed.PUBLIC_SITE_URL.replace(/\/+$/, ""),
     includeKameraInDetail: parseBool(parsed.INCLUDE_KAMERA_IN_DETAIL, false),
     enablePushWorker: parseBool(parsed.ENABLE_PUSH_WORKER, true),
+    // Default aktif di development & production (arahan panitia 13 Des 2026: fallback arsip berlabel
+    // saat API tidak terjangkau / kredensial nonaktif pasca batas pengembangan), default false di test.
+    archiveFallbackEnabled: parseBool(
+      parsed.ARCHIVE_FALLBACK_ENABLED,
+      parsed.NODE_ENV !== "test",
+    ),
     pushAuthPollIntervalMs: parsed.PUSH_AUTH_POLL_INTERVAL_MS,
     pushCapPollIntervalMs: parsed.PUSH_CAP_POLL_INTERVAL_MS,
   };
