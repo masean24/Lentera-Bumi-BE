@@ -16,6 +16,7 @@ import {
   normalizeVarRingkas,
   normalizeVenToLetusanItem,
   parseDailySeismicFromVars,
+  toPublicMagmaWebUrl,
   toWibIso,
 } from "../magma/normalizers.js";
 import type { MagmaService } from "../magma/service.js";
@@ -284,7 +285,10 @@ export function registerV3Routes(app: FastifyInstance, service: MagmaService): v
         diperbaruiSumber: varListRes?.meta.diperbaruiSumber ?? masterMeta.diperbaruiSumber,
         diambil: masterMeta.diambil,
         basi: masterMeta.basi || Boolean(varListRes?.meta.basi),
-        tautanSumber: master.url ?? "https://magma.esdm.go.id",
+        tautanSumber: toPublicMagmaWebUrl(
+          master.url,
+          "https://magma.esdm.go.id/v1/gunung-api/laporan",
+        ),
       }),
     };
     return reply.status(200).send(response);
@@ -458,7 +462,7 @@ export function registerV3Routes(app: FastifyInstance, service: MagmaService): v
         lokasi: String(o.lokasi ?? "").trim(),
         tanggal: normalizeDateOnly(o.date) ?? String(o.date ?? "").trim(),
         zona: o.zone ? String(o.zone).trim() : null,
-        tautan: typeof o.url === "string" && o.url.startsWith("https://") ? o.url : null,
+        tautan: typeof o.url === "string" ? toPublicMagmaWebUrl(o.url, "") || null : null,
       };
     };
 
@@ -468,7 +472,7 @@ export function registerV3Routes(app: FastifyInstance, service: MagmaService): v
       return {
         tanggal: normalizeDateOnly(o.date) ?? String(o.date ?? "").trim(),
         konteks: String(o.context ?? "").trim(),
-        tautan: typeof o.url === "string" && o.url.startsWith("https://") ? o.url : null,
+        tautan: typeof o.url === "string" ? toPublicMagmaWebUrl(o.url, "") || null : null,
       };
     };
 
@@ -523,7 +527,7 @@ export function registerV3Routes(app: FastifyInstance, service: MagmaService): v
         end_date: sampai,
       },
       {
-        cacheKey: `v2:press-release:list:p${halaman}:v${volcode ?? ""}:q${cari ?? ""}:d${dari ?? ""}:s${sampai ?? ""}`,
+        cacheKey: `v2:press-release:list:p${halaman}:v${volcode ?? ""}:q${(cari ?? "").toLowerCase()}:d${dari ?? ""}:s${sampai ?? ""}`,
         ttlMs: 30 * MINUTE,
         staleThresholdMs: 1 * HOUR,
         tautanSumber: "https://magma.esdm.go.id/v1/press-release",

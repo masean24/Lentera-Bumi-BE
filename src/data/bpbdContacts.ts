@@ -1013,6 +1013,26 @@ function cleanRegionName(raw: string): string {
     .trim();
 }
 
+function detectAdminKind(
+  rawCode: string,
+  rawName: string | null | undefined,
+): "kota" | "kabupaten" | null {
+  const name = String(rawName ?? "").trim();
+  if (/^kota\b/i.test(name)) return "kota";
+  if (/^kab(?:upaten)?\.?\b/i.test(name)) return "kabupaten";
+  // Standar kode BPS/Kemendagri: digit ke-3 & ke-4 >= 70 menandakan Kota otonom (mis. 3273 Kota Bandung)
+  if (rawCode.length >= 4) {
+    const suffix = Number(rawCode.slice(2, 4));
+    if (Number.isInteger(suffix) && suffix >= 70) return "kota";
+    if (Number.isInteger(suffix) && suffix > 0 && suffix < 70) return "kabupaten";
+  }
+  return null;
+}
+
+function entryAdminKind(entry: BpbdEntry): "kota" | "kabupaten" {
+  return /^kota\b/i.test(entry.namaWilayah.trim()) ? "kota" : "kabupaten";
+}
+
 export function lookupBpbdContacts(params: {
   kodeKabupaten?: string | null;
   kabupaten?: string | null;
@@ -1024,6 +1044,7 @@ export function lookupBpbdContacts(params: {
   const rawCode = (params.kodeKabupaten ?? "").replace(/[^0-9]/g, "");
   const kodeKab4 = rawCode.length >= 4 ? rawCode.slice(0, 4) : null;
   let kodeProv2 = rawCode.length >= 2 ? rawCode.slice(0, 2) : null;
+  const inputAdminKind = detectAdminKind(rawCode, params.kabupaten);
 
   let matchedKab: BpbdEntry | null = null;
   if (kodeKab4) {
@@ -1035,9 +1056,15 @@ export function lookupBpbdContacts(params: {
     const targetNoSpace = target.replace(/\s+/g, "");
     if (target) {
       matchedKab =
-        BPBD_KABUPATEN.find((e) =>
-          e.alias.some((a) => a === target || a.replace(/\s+/g, "") === targetNoSpace),
-        ) ?? null;
+        BPBD_KABUPATEN.find((e) => {
+          // Jangan pernah mencocokkan "Kota X" (mis. Kota Bandung 3273) ke "Kabupaten X" (3204) atau sebaliknya
+          if (inputAdminKind && entryAdminKind(e) !== inputAdminKind) {
+            return false;
+          }
+          return e.alias.some(
+            (a) => a === target || a.replace(/\s+/g, "") === targetNoSpace,
+          );
+        }) ?? null;
     }
   }
 

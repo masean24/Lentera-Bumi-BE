@@ -117,7 +117,7 @@ export interface StorageRepository {
     provider: string,
     encryptedToken: string,
     tokenExpiresAtIso: string | null,
-    loginAtIso: string,
+    loginAtIso: string | null,
   ): Promise<void>;
   recordAuthFailure(
     provider: string,

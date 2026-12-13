@@ -3,7 +3,7 @@ import type { GeoJsonPolygon } from "../types.js";
 
 /**
  * Parser XML CAP v1.2 & Atom Feed anti-XXE (processEntities: false)
- * sesuai checklist keamanan audit 7% (MASTER-PLAN-BACKEND §6.10).
+ * sesuai Ketentuan Teknis 7.1 MAGMA API Hackathon 2026.
  */
 const safeXmlParser = new XMLParser({
   ignoreAttributes: false,

@@ -309,7 +309,7 @@ export class PostgresRepository implements StorageRepository {
     provider: string,
     encryptedToken: string,
     tokenExpiresAtIso: string | null,
-    loginAtIso: string,
+    loginAtIso: string | null,
   ): Promise<void> {
     await this.pool.query(
       `INSERT INTO auth_tokens (provider, encrypted_token, token_expires_at, last_login_at, consecutive_failures, circuit_open_until, updated_at)

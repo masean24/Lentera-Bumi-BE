@@ -1,5 +1,6 @@
 import { loadConfig, loadDotEnvFile } from "../src/config.js";
 import { createRepository } from "../src/db/index.js";
+import { createRedactedErrorSummary } from "../src/security/redact.js";
 
 async function run(): Promise<void> {
   const args = process.argv.slice(2);
@@ -50,6 +51,9 @@ async function run(): Promise<void> {
 }
 
 run().catch((err) => {
-  console.error("Gagal menjalankan nda:purge:", err instanceof Error ? err.message : String(err));
+  console.error(
+    "Gagal menjalankan nda:purge:",
+    JSON.stringify(createRedactedErrorSummary(err)),
+  );
   process.exit(1);
 });

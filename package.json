@@ -1,6 +1,6 @@
 {
   "name": "lentera-bumi-backend",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Backend proxy, cache, normalizer, dan Push Worker untuk Lentera Bumi (MAGMA API Hackathon 2026)",
   "private": true,
   "type": "module",
@@ -36,6 +36,6 @@
     "ajv-formats": "^3.0.1",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
-    "vitest": "^3.2.4"
+    "vitest": "^5.1.2"
   }
 }

@@ -403,6 +403,32 @@ describe("Kontrak v0.4 — Peta Layer WMS Resmi pmbgi:* & Jalur ke Titik Aman", 
     expect(bFallback.data.bpbdProvinsi?.nama).toBe("BPBD Provinsi Sumatera Barat");
     expect(bFallback.data.daruratNasional.length).toBe(4);
 
+    // 3b. Kota vs Kabupaten bernama sama: Kota Bandung (3273) & Kota Malang TIDAK boleh cocok ke BPBD Kabupaten!
+    const rKotaBandung = await ctx.app.inject({
+      method: "GET",
+      url: "/api/darurat/kontak?kodeKabupaten=3273&kabupaten=KOTA%20BANDUNG&provinsi=JAWA%20BARAT",
+    });
+    expect(rKotaBandung.statusCode).toBe(200);
+    const bKotaBandung = rKotaBandung.json();
+    expect(bKotaBandung.data.bpbdKabupaten).toBeNull();
+    expect(bKotaBandung.data.bpbdProvinsi?.nama).toBe("BPBD Provinsi Jawa Barat");
+
+    const rKotaMalang = await ctx.app.inject({
+      method: "GET",
+      url: "/api/darurat/kontak?kabupaten=KOTA%20MALANG&provinsi=JAWA%20TIMUR",
+    });
+    expect(rKotaMalang.statusCode).toBe(200);
+    expect(rKotaMalang.json().data.bpbdKabupaten).toBeNull();
+    expect(rKotaMalang.json().data.bpbdProvinsi?.nama).toBe("BPBD Provinsi Jawa Timur");
+
+    // Namun Kota yang memang ada di direktori (Kota Padang) dan Kabupaten Bandung tetap cocok persis
+    const rKotaPadang = await ctx.app.inject({
+      method: "GET",
+      url: "/api/darurat/kontak?kabupaten=KOTA%20PADANG&provinsi=SUMATERA%20BARAT",
+    });
+    expect(rKotaPadang.statusCode).toBe(200);
+    expect(rKotaPadang.json().data.bpbdKabupaten?.nama).toBe("BPBD Kota Padang");
+
     // 4. Parameter tidak sah ditolak 400
     const rBad = await ctx.app.inject({
       method: "GET",

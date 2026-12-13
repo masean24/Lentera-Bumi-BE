@@ -100,7 +100,7 @@ export interface KameraPengamatan {
   id: string;
   stasiun: string;
   sensor: "CCTV" | "IRCAM" | "THERMAL";
-  diambil: string | null;
+  diambil: string;
   gambar: string;
 }
 

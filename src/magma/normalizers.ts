@@ -282,6 +282,35 @@ export function toProxyImageUrl(
   return `/api/gambar?u=${encodeURIComponent(trimmed)}`;
 }
 
+/**
+ * Memastikan tautanSumber yang tampil ke warga selalu berupa halaman web publik MAGMA/ESDM,
+ * bukan endpoint API internal terproteksi (/api/v2/...) yang membalas 401 di browser warga.
+ */
+export function toPublicMagmaWebUrl(
+  rawUrl: unknown,
+  fallback = "https://magma.esdm.go.id",
+): string {
+  if (typeof rawUrl !== "string") return fallback;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return fallback;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return fallback;
+    const host = parsed.hostname.toLowerCase();
+    const isOfficialHost =
+      host === "magma.esdm.go.id" ||
+      host === "magma.vsi.esdm.go.id" ||
+      host === "vsi.esdm.go.id";
+    if (!isOfficialHost) return fallback;
+    if (/\/api\/(?:v\d+|public)\b/i.test(parsed.pathname)) {
+      return fallback;
+    }
+    return parsed.toString();
+  } catch {
+    return fallback;
+  }
+}
+
 // ============================================================================
 // Normalisasi Level Gunung Api (Ketentuan Teknis 8.2 & Quirk #12)
 // ============================================================================
@@ -512,7 +541,10 @@ export function mergeVolcanoListAndStatusDate(
               ? Number(listRow.smithsonian_id) || null
               : null,
           zona,
-          url: typeof listRow.url === "string" ? listRow.url : null,
+          url:
+            typeof listRow.url === "string"
+              ? toPublicMagmaWebUrl(listRow.url, "") || null
+              : null,
         });
       } else {
         // Quirk #13 & PRD R3: log ketidakcocokan dan tetap tampilkan dengan kode: null
@@ -560,7 +592,10 @@ export function mergeVolcanoListAndStatusDate(
           ? Number(listRow.smithsonian_id) || null
           : null,
       zona,
-      url: typeof listRow.url === "string" ? listRow.url : null,
+      url:
+        typeof listRow.url === "string"
+          ? toPublicMagmaWebUrl(listRow.url, "") || null
+          : null,
     });
   }
 
@@ -813,12 +848,10 @@ export function normalizePressReleaseTautan(
   const tanggal = normalizeDateOnly(rawItem.date) ?? "";
   const rawUrl = String(rawItem.detail_url ?? "").trim();
   const route = String(rawItem.route ?? "").trim();
-  const tautan =
-    rawUrl.startsWith("https://")
-      ? rawUrl
-      : route
-        ? `https://magma.esdm.go.id/v1/press-release/${encodeURIComponent(route)}`
-        : "https://magma.esdm.go.id";
+  const fallbackUrl = route
+    ? `https://magma.esdm.go.id/v1/press-release/${encodeURIComponent(route)}`
+    : "https://magma.esdm.go.id";
+  const tautan = toPublicMagmaWebUrl(rawUrl, fallbackUrl);
   return { judul, tanggal, tautan };
 }
 
@@ -841,7 +874,7 @@ export function normalizeKamera(
     id: String(rawItem.id ?? "").trim(),
     stasiun: String(rawItem.station ?? "").trim(),
     sensor,
-    diambil: normalizeIsoTimestamp(rawItem.captured_at, "WIB"),
+    diambil: normalizeIsoTimestamp(rawItem.captured_at, "WIB") ?? toWibIso(),
     gambar: proxied,
   };
 }
@@ -1282,16 +1315,45 @@ export function parseDailySeismicFromVars(
   );
 }
 
-const COMPASS_PATTERNS: Array<{ label: string; regex: RegExp }> = [
+// Pola lengkap untuk teks bebas (description): tanpa huruf tunggal n/s/e/w agar tidak salah tangkap koordinat ("7.54 S, 110.44 E") atau "N/A"
+const COMPASS_PATTERNS_FULL: Array<{ label: string; regex: RegExp }> = [
   { label: "Timur Laut", regex: /\b(?:timur\s+laut|northeast|north-east|ne)\b/i },
   { label: "Tenggara", regex: /\b(?:tenggara|southeast|south-east|se)\b/i },
   { label: "Barat Daya", regex: /\b(?:barat\s+daya|southwest|south-west|sw)\b/i },
   { label: "Barat Laut", regex: /\b(?:barat\s+laut|northwest|north-west|nw)\b/i },
+  { label: "Utara", regex: /\b(?:utara|north)\b/i },
+  { label: "Timur", regex: /\b(?:timur|east)\b/i },
+  { label: "Selatan", regex: /\b(?:selatan|south)\b/i },
+  { label: "Barat", regex: /\b(?:barat|west)\b/i },
+];
+
+// Pola singkat termasuk n/s/e/w KHUSUS untuk field terstruktur vch_other VONA
+const COMPASS_PATTERNS_SHORT: Array<{ label: string; regex: RegExp }> = [
+  ...COMPASS_PATTERNS_FULL.slice(0, 4),
   { label: "Utara", regex: /\b(?:utara|north|n)\b/i },
   { label: "Timur", regex: /\b(?:timur|east|e)\b/i },
   { label: "Selatan", regex: /\b(?:selatan|south|s)\b/i },
   { label: "Barat", regex: /\b(?:barat|west|w)\b/i },
 ];
+
+function matchCompassDirections(
+  source: string,
+  patterns: Array<{ label: string; regex: RegExp }>,
+): string[] {
+  if (!source.trim() || /\bnot\s+observed\b|\btidak\s+teramati\b/i.test(source)) {
+    return [];
+  }
+  const matched: string[] = [];
+  let remaining = source;
+  // Periksa arah 2-kata dahulu agar "Timur Laut" tidak terhitung sebagai "Timur"
+  for (const pat of patterns) {
+    if (pat.regex.test(remaining)) {
+      matched.push(pat.label);
+      remaining = remaining.replace(new RegExp(pat.regex.source, "gi"), " ");
+    }
+  }
+  return matched;
+}
 
 /**
  * Murni distribusi arah & warna VONA tercatat secara historis (tanpa label aman/tidak aman).
@@ -1318,18 +1380,19 @@ export function aggregateMawarAbuFromVona(
       warnaCounts.set(cu, (warnaCounts.get(cu) ?? 0) + 1);
     }
 
-    const dirSource = `${String(item.vch_other ?? "")} ${String(item.description ?? "")}`;
-    let matchedAny = false;
-    // Periksa arah 2-kata dahulu agar "Timur Laut" tidak terhitung sebagai "Timur"
-    let remaining = dirSource;
-    for (const pat of COMPASS_PATTERNS) {
-      if (pat.regex.test(remaining)) {
-        arahCounts.set(pat.label, (arahCounts.get(pat.label) ?? 0) + 1);
-        remaining = remaining.replace(new RegExp(pat.regex.source, "gi"), " ");
-        matchedAny = true;
+    const vchOther = String(item.vch_other ?? "").trim();
+    const description = String(item.description ?? "").trim();
+    // Prioritaskan field terstruktur vch_other; bila kosong baru pindai description dengan pola kata penuh
+    const dirs =
+      matchCompassDirections(vchOther, COMPASS_PATTERNS_SHORT).length > 0
+        ? matchCompassDirections(vchOther, COMPASS_PATTERNS_SHORT)
+        : matchCompassDirections(description, COMPASS_PATTERNS_FULL);
+
+    if (dirs.length > 0) {
+      for (const dir of dirs) {
+        arahCounts.set(dir, (arahCounts.get(dir) ?? 0) + 1);
       }
-    }
-    if (!matchedAny) {
+    } else {
       arahCounts.set("Tidak Tercatat", (arahCounts.get("Tidak Tercatat") ?? 0) + 1);
     }
   }
@@ -1354,12 +1417,10 @@ export function normalizePressReleaseRingkas(
 ): LaporanKhususRingkas {
   const vol = (raw.volcano ?? null) as Record<string, unknown> | null;
   const route = String(raw.route ?? "").trim();
-  const detailUrl =
-    typeof raw.detail_url === "string" && raw.detail_url.startsWith("https://")
-      ? raw.detail_url
-      : route
-        ? `https://magma.esdm.go.id/v1/press-release/${encodeURIComponent(route)}`
-        : null;
+  const fallbackUrl = route
+    ? `https://magma.esdm.go.id/v1/press-release/${encodeURIComponent(route)}`
+    : "";
+  const detailUrl = toPublicMagmaWebUrl(raw.detail_url, fallbackUrl) || null;
 
   return {
     id: String(raw.id ?? route).trim(),

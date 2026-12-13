@@ -281,7 +281,7 @@ export class SqliteRepository implements StorageRepository {
     provider: string,
     encryptedToken: string,
     tokenExpiresAtIso: string | null,
-    loginAtIso: string,
+    loginAtIso: string | null,
   ): Promise<void> {
     const db = this.getDb();
     const nowIso = new Date().toISOString();

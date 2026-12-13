@@ -113,6 +113,7 @@ export class MagmaClient {
   private readonly lastUpstreamCallAt = new Map<string, number>();
   private readonly myLocationQueue = new SlidingWindowQueue(40);
   private rateLimitCooldownUntilMs = 0;
+  private envSeedTokenConsumed = false;
 
   constructor(params: {
     config: AppConfig;
@@ -176,7 +177,10 @@ export class MagmaClient {
    */
   public async getValidBearerToken(forceRefresh = false): Promise<string> {
     // 1. Cek token tersimpan di DB dulu tanpa lock (jalur cepat)
-    if (!forceRefresh) {
+    if (forceRefresh) {
+      // Token sebelumnya (termasuk seed MAGMA_BEARER_TOKEN) ditolak 401; jangan seed ulang token env lama
+      this.envSeedTokenConsumed = true;
+    } else {
       const existing = await this.repo.getAuthToken(MAGMA_PROVIDER);
       if (existing?.encryptedToken) {
         const expMs = existing.tokenExpiresAt ? Date.parse(existing.tokenExpiresAt) : Infinity;
@@ -188,8 +192,10 @@ export class MagmaClient {
           if (decrypted) return decrypted;
         }
       }
-      // Fallback opsional: seed token dari MAGMA_BEARER_TOKEN di .env (lintas laptop <-> Coolify)
-      if (this.config.magmaBearerToken) {
+      // Fallback opsional: seed token dari MAGMA_BEARER_TOKEN HANYA saat DB belum punya token
+      // dan tanpa mengisi last_login_at agar jika token env kedaluwarsa, auto-login tidak tertahan cooldown 1 jam.
+      if (!existing?.encryptedToken && this.config.magmaBearerToken && !this.envSeedTokenConsumed) {
+        this.envSeedTokenConsumed = true;
         const enc = encryptSecret(
           this.config.magmaBearerToken,
           this.config.tokenEncryptionKey,
@@ -198,7 +204,7 @@ export class MagmaClient {
           MAGMA_PROVIDER,
           enc,
           new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
-          new Date().toISOString(),
+          null,
         );
         return this.config.magmaBearerToken;
       }
@@ -348,7 +354,11 @@ export class MagmaClient {
       let expiresAtIso: string | null = null;
       const daysRem = Number(nested.days_remaining);
       if (typeof nested.expired_at === "string" && nested.expired_at.trim()) {
-        const parsed = Date.parse(nested.expired_at.replace(" ", "T") + "Z");
+        const rawExp = nested.expired_at.trim();
+        const isoCandidate = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(rawExp)
+          ? rawExp
+          : `${rawExp.replace(" ", "T")}Z`;
+        const parsed = Date.parse(isoCandidate);
         if (!Number.isNaN(parsed)) {
           expiresAtIso = new Date(parsed).toISOString();
         }
@@ -540,6 +550,16 @@ export class MagmaClient {
     }
 
     const work = (async (): Promise<CachedFetchResult<T>> => {
+      if (this.lastUpstreamCallAt.size >= 2_000) {
+        const cutoff = Date.now() - 60_000;
+        for (const [k, ts] of this.lastUpstreamCallAt.entries()) {
+          if (ts < cutoff) this.lastUpstreamCallAt.delete(k);
+        }
+        if (this.lastUpstreamCallAt.size >= 2_000) {
+          const oldest = this.lastUpstreamCallAt.keys().next().value;
+          if (oldest) this.lastUpstreamCallAt.delete(oldest);
+        }
+      }
       this.lastUpstreamCallAt.set(policy.cacheKey, Date.now());
       try {
         const fresh = await fetcher();

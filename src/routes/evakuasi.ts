@@ -30,7 +30,7 @@ const OSRM_TIMEOUT_MS = 4_500;
 const TARGET_VERIFIED_CANDIDATES = 3; // 1 tujuanUtama + 2 alternatif (kontrak v0.4)
 const MAX_MAGMA_VERIFY_CHECKS = 6; // Sopan & anti-burst CSIRT ESDM (jeda 120 ms antar cek)
 const MAX_ROUTE_POINTS = 180;
-const OSM_USER_AGENT = "LenteraBumi/0.4.1 (+https://lenterabumi.web.id; mailto:admin@lenterabumi.web.id)";
+const OSM_USER_AGENT = "LenteraBumi/0.5.1 (+https://lenterabumi.web.id; mailto:admin@lenterabumi.web.id)";
 const PUBLIC_POI_CELL_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // Cache 6 jam khusus daftar gedung publik OSM per grid kasar 0,1° (~11 km), BUKAN koordinat warga!
 const MAX_PUBLIC_POI_CELLS = 200;
 
@@ -41,15 +41,26 @@ interface PublicPoiRecord {
 }
 
 const publicPoiCellCache = new Map<string, { fetchedAt: number; items: PublicPoiRecord[] }>();
+let nominatimChain: Promise<void> = Promise.resolve();
 let lastNominatimCallMs = 0;
 
 async function waitForNominatimSlot(): Promise<void> {
-  const now = Date.now();
-  const wait = lastNominatimCallMs + NOMINATIM_MIN_GAP_MS - now;
-  if (wait > 0) {
-    await new Promise((r) => setTimeout(r, wait));
+  let release!: () => void;
+  const prev = nominatimChain;
+  nominatimChain = new Promise<void>((r) => {
+    release = r;
+  });
+
+  await prev;
+  try {
+    const wait = lastNominatimCallMs + NOMINATIM_MIN_GAP_MS - Date.now();
+    if (wait > 0) {
+      await new Promise((r) => setTimeout(r, wait));
+    }
+    lastNominatimCallMs = Date.now();
+  } finally {
+    release();
   }
-  lastNominatimCallMs = Date.now();
 }
 
 const PERINGATAN_RESMI =
@@ -63,11 +74,19 @@ const permintaanTitikAmanSchema = z
   })
   .strict();
 
-const COMPASS_8: Array<{ label: string; deg: number; regex: RegExp }> = [
+const COMPASS_8_FULL: Array<{ label: string; deg: number; regex: RegExp }> = [
   { label: "Timur Laut", deg: 45, regex: /\b(?:timur\s+laut|northeast|north-east|ne)\b/i },
   { label: "Tenggara", deg: 135, regex: /\b(?:tenggara|southeast|south-east|se)\b/i },
   { label: "Barat Daya", deg: 225, regex: /\b(?:barat\s+daya|southwest|south-west|sw)\b/i },
   { label: "Barat Laut", deg: 315, regex: /\b(?:barat\s+laut|northwest|north-west|nw)\b/i },
+  { label: "Utara", deg: 0, regex: /\b(?:utara|north)\b/i },
+  { label: "Timur", deg: 90, regex: /\b(?:timur|east)\b/i },
+  { label: "Selatan", deg: 180, regex: /\b(?:selatan|south)\b/i },
+  { label: "Barat", deg: 270, regex: /\b(?:barat|west)\b/i },
+];
+
+const COMPASS_8_SHORT: Array<{ label: string; deg: number; regex: RegExp }> = [
+  ...COMPASS_8_FULL.slice(0, 4),
   { label: "Utara", deg: 0, regex: /\b(?:utara|north|n)\b/i },
   { label: "Timur", deg: 90, regex: /\b(?:timur|east|e)\b/i },
   { label: "Selatan", deg: 180, regex: /\b(?:selatan|south|s)\b/i },
@@ -143,17 +162,30 @@ export function destinationPoint(
   return { lat, lng };
 }
 
-function extractCompassFromVonaText(text: string): { label: string; deg: number } | null {
-  if (!text) return null;
-  if (/\bnot\s+observed\b|\btidak\s+teramati\b/i.test(text)) {
-    return null;
-  }
-  for (const item of COMPASS_8) {
-    if (item.regex.test(text)) {
-      return { label: item.label, deg: item.deg };
+function extractCompassFromVonaFields(
+  vchOther: string,
+  description: string,
+): { label: string; deg: number } | null {
+  const tryMatch = (
+    text: string,
+    patterns: Array<{ label: string; deg: number; regex: RegExp }>,
+  ): { label: string; deg: number } | null => {
+    const clean = text.trim();
+    if (!clean || /\bnot\s+observed\b|\btidak\s+teramati\b/i.test(clean)) {
+      return null;
     }
-  }
-  return null;
+    for (const item of patterns) {
+      if (item.regex.test(clean)) {
+        return { label: item.label, deg: item.deg };
+      }
+    }
+    return null;
+  };
+
+  return (
+    tryMatch(vchOther, COMPASS_8_SHORT) ??
+    tryMatch(description, COMPASS_8_FULL)
+  );
 }
 
 function romanKrb(tingkat: 1 | 2 | 3): string {
@@ -955,8 +987,10 @@ export function registerEvakuasiRoutes(
           const zona =
             masterEntries?.find((e) => e.ringkas.kode === focusVolcano.kode)?.zona ?? "WIB";
           const normVona = normalizeVonaTerakhir(rawVona, zona);
-          const dirSource = `${String(rawVona.vch_other ?? "")} ${String(rawVona.description ?? "")}`;
-          const compass = extractCompassFromVonaText(dirSource);
+          const compass = extractCompassFromVonaFields(
+            String(rawVona.vch_other ?? ""),
+            String(rawVona.description ?? ""),
+          );
           if (normVona && compass) {
             ashBearingDeg = compass.deg;
             arahAbuAktif = {

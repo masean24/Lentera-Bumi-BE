@@ -17,7 +17,7 @@
 	}
 
 	# Semua trafik web dan /api/* masuk ke Frontend Next.js (yang meneruskan /api/*
-	# ke BACKEND_URL internal via next.config.ts rewrites).
+	# ke BACKEND_URL internal via server-side Route Handler /api/[...path] dengan header X-Internal-Proxy-Secret).
 	reverse_proxy frontend:3000 {
 		# Wajib timpa X-Forwarded-For agar IP spoofing oleh klien tidak mungkin terjadi
 		header_up X-Forwarded-For {remote_host}

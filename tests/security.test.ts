@@ -601,4 +601,63 @@ describe("Kontrol Keamanan Wajib (Audit 7% & Aturan MAGMA)", () => {
     });
     expect(res304.statusCode).toBe(304);
   });
+
+  it("14. MAGMA_BEARER_TOKEN seed yang kedaluwarsa (401) pulih lewat auto-login tanpa terjebak loop cooldown 1 jam", async () => {
+    const repo = new SqliteRepository(":memory:");
+    await repo.init();
+    cleanups.push(() => repo.close());
+
+    const cfg = createTestConfig({
+      magmaMode: "live",
+      magmaAppId: "app-test-seed",
+      magmaSecretKey: "secret-test-seed",
+      magmaBearerToken: "expired-env-seed-token",
+    });
+
+    let loginCalls = 0;
+    const client = new MagmaClient({
+      config: cfg,
+      repo,
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      fetchImpl: async (input, init) => {
+        const u = String(input);
+        if (u.includes("/api/login/stakeholder")) {
+          loginCalls += 1;
+          return new Response(
+            JSON.stringify({
+              data: {
+                token: "fresh-live-token-after-401",
+                expired_at: "2099-12-31T00:00:00Z",
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        const auth = (init?.headers as Record<string, string>)?.Authorization ?? "";
+        if (auth === "Bearer expired-env-seed-token") {
+          return new Response(JSON.stringify({ message: "Unauthorized" }), { status: 401 });
+        }
+        if (auth === "Bearer fresh-live-token-after-401") {
+          return new Response(JSON.stringify({ var: 10, ven: 1, vona: 2 }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response("unexpected", { status: 500 });
+      },
+    });
+
+    const res = await client.fetchAuthJson<{ var: number }>(
+      "/api/v2/geohazard-dashboard/statistics",
+      { period: 7 },
+      { cacheKey: "test:seed:recovery", ttlMs: 60_000, staleThresholdMs: 60_000 },
+    );
+
+    expect(res.payload.var).toBe(10);
+    expect(loginCalls).toBe(1);
+    const saved = await repo.getAuthToken("magma");
+    expect(decryptSecret(saved?.encryptedToken ?? "", cfg.tokenEncryptionKey)).toBe(
+      "fresh-live-token-after-401",
+    );
+  });
 });

@@ -8,7 +8,8 @@
 - **100% komponen runtime berbasis Open Source** dengan lisensi permisif/lemah yang jelas (`MIT`, `MPL-2.0` tidak dimodifikasi, `PostgreSQL License`).
 - **Nol SDK proprietary** (koneksi ke PostgreSQL / Supabase Cloud murni memakai protokol PostgreSQL standar melalui driver `pg` MIT, dengan `docker-compose.yml` `postgres:16-alpine` sebagai *open-source drop-in replacement*).
 - **Nol lisensi GPL/AGPL**, **nol layanan LLM eksternal**, dan **nol Firebase/FCM SDK proprietary**.
-- **Hasil pemindaian dependensi produksi (`npm audit --omit=dev`):** **0 kerentanan** (`0 low, 0 moderate, 0 high, 0 critical`).
+- **Hasil pemindaian dependensi (`npm audit` & `npm audit --omit=dev`):** **0 kerentanan** (`0 low, 0 moderate, 0 high, 0 critical`) baik pada dependensi produksi maupun pengembangan.
+- **Verifikasi 177 paket produksi (langsung + transitif):** 100% berlisensi open source permisif/lemah (`MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `Apache-2.0`, `ISC`, `Zlib`, `BlueOak-1.0.0`, `MPL-2.0`; paket transitif lama `exif-parser@0.1.12` milik `jimp` tidak mencantumkan field `license` di `package.json` namun berkas `LICENSE.md`-nya eksplisit **MIT License**).
 
 ---
 
@@ -26,7 +27,7 @@
 
 | Nama Paket | Versi Terpasang | Sumber | Lisensi | Peran |
 | :--- | :--- | :--- | :--- | :--- |
-| `fastify` | `5.12.8` | https://fastify.dev/ | MIT | Web framework HTTP, plugin lifecycle, & logging terstruktur |
+| `fastify` | `5.12.9` | https://fastify.dev/ | MIT | Web framework HTTP, plugin lifecycle, & logging terstruktur |
 | `@fastify/helmet` | `13.2.1` | https://github.com/fastify/fastify-helmet | MIT | Header keamanan HTTP (`CSP`, `X-Content-Type-Options`, `Referrer-Policy`, `HSTS`) |
 | `zod` | `4.6.7` | https://zod.dev | MIT | Validasi ketat masukan query/body/env (`>= 4.6.7` menutup GHSA-mrhx-c7xc-m3w5) |
 | `pg` | `8.23.1` | https://github.com/brianc/node-postgres | MIT | Driver PostgreSQL murni (kompatibel Supabase Supavisor TLS & Postgres self-host) |
@@ -42,8 +43,8 @@
 | Nama Paket | Versi Terpasang | Sumber | Lisensi | Peran |
 | :--- | :--- | :--- | :--- | :--- |
 | `typescript` | `5.9.3` | https://www.typescriptlang.org/ | Apache-2.0 | Kompilasi & pengecekan tipe statis |
-| `tsx` | `4.23.15` | https://tsx.hirok.io | MIT | Eksekusi skrip TypeScript lokal (`dev` & `nda:purge`) |
-| `vitest` | `3.2.7` | https://vitest.dev/ | MIT | Framework uji unit, kontrak, keamanan, & push worker |
+| `tsx` | `4.23.16` | https://tsx.hirok.io | MIT | Eksekusi skrip TypeScript lokal (`dev` & `nda:purge`) |
+| `vitest` | `5.1.2` | https://vitest.dev/ | MIT | Framework uji unit, kontrak, keamanan, & push worker |
 | `ajv` | `8.20.0` | https://ajv.js.org | MIT | Validasi ketat 18 JSON Schema 2020-12 (`contracts/v0.2.1/`) |
 | `ajv-formats` | `3.0.1` | https://github.com/ajv-validator/ajv-formats | MIT | Validasi format `uri` & `uuid` pada skema kontrak |
 | `@types/node` | `22.20.8` | https://github.com/DefinitelyTyped/DefinitelyTyped | MIT | Definisi tipe Node.js |

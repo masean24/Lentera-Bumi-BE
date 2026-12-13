@@ -8,6 +8,7 @@ import {
   normalizeGerakanTanahListItem,
   normalizePagA,
   normalizeRegionToken,
+  toPublicMagmaWebUrl,
 } from "../magma/normalizers.js";
 import type { MagmaService } from "../magma/service.js";
 import {
@@ -75,7 +76,7 @@ export function registerHazardRoutes(app: FastifyInstance, service: MagmaService
     };
 
     const cacheKey = hasFilter
-      ? `v2:eq:filter:p${halaman}:q${cari ?? ""}:d${dari ?? ""}:s${sampai ?? ""}`
+      ? `v2:eq:filter:p${halaman}:q${(cari ?? "").toLowerCase()}:d${dari ?? ""}:s${sampai ?? ""}`
       : `v2:eq:list:p${halaman}`;
 
     const res = await service.clientInstance.fetchAuthJson<unknown>(apiPath, query, {
@@ -128,8 +129,10 @@ export function registerHazardRoutes(app: FastifyInstance, service: MagmaService
         diperbaruiSumber: gempa.waktuKejadian.iso ?? res.meta.diperbaruiSumber,
         diambil: res.meta.diambil,
         basi: res.meta.basi,
-        tautanSumber:
-          typeof shareObj?.url === "string" ? shareObj.url : res.meta.tautanSumber,
+        tautanSumber: toPublicMagmaWebUrl(
+          shareObj?.url,
+          res.meta.tautanSumber ?? "https://magma.esdm.go.id/v1/gempabumi-tsunami/kajian-kejadian",
+        ),
       }),
     };
     return reply.status(200).send(response);
@@ -167,8 +170,10 @@ export function registerHazardRoutes(app: FastifyInstance, service: MagmaService
         diperbaruiSumber: gempa.waktuKejadian.iso ?? res.meta.diperbaruiSumber,
         diambil: res.meta.diambil,
         basi: res.meta.basi,
-        tautanSumber:
-          typeof shareObj?.url === "string" ? shareObj.url : res.meta.tautanSumber,
+        tautanSumber: toPublicMagmaWebUrl(
+          shareObj?.url,
+          res.meta.tautanSumber ?? "https://magma.esdm.go.id/v1/gempabumi-tsunami/kajian-kejadian",
+        ),
       }),
     };
     return reply.status(200).send(response);
@@ -225,7 +230,7 @@ export function registerHazardRoutes(app: FastifyInstance, service: MagmaService
     };
 
     const cacheKey = hasFilter
-      ? `v2:gm:filter:p${halaman}:c${cityId ?? ""}:pr${provinceId ?? ""}:q${searchTerm ?? ""}`
+      ? `v2:gm:filter:p${halaman}:c${cityId ?? ""}:pr${provinceId ?? ""}:q${(searchTerm ?? "").toLowerCase()}`
       : `v2:gm:list:p${halaman}`;
 
     const res = await service.clientInstance.fetchAuthJson<unknown>(apiPath, query, {
@@ -310,10 +315,10 @@ export function registerHazardRoutes(app: FastifyInstance, service: MagmaService
         diperbaruiSumber: normalized.waktu.iso ?? detailRes.meta.diperbaruiSumber,
         diambil: detailRes.meta.diambil,
         basi: detailRes.meta.basi,
-        tautanSumber:
-          typeof shareObj?.url === "string"
-            ? shareObj.url
-            : detailRes.meta.tautanSumber,
+        tautanSumber: toPublicMagmaWebUrl(
+          shareObj?.url,
+          detailRes.meta.tautanSumber ?? "https://magma.esdm.go.id/v1/gerakan-tanah/tanggapan-kejadian",
+        ),
       }),
     };
     return reply.status(200).send(response);

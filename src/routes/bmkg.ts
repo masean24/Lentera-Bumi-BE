@@ -15,8 +15,9 @@ import {
   type TingkatCapBmkg,
 } from "../types.js";
 
-const BMKG_USER_AGENT = "LenteraBumi/0.5.0 (+https://lenterabumi.web.id)";
+const BMKG_USER_AGENT = "LenteraBumi/0.5.1 (+https://lenterabumi.web.id)";
 const BMKG_TIMEOUT_MS = 8_000;
+const MAX_BMKG_MEM_CACHE = 200;
 const NOWCAST_RSS_TTL_MS = 5 * 60 * 1000; // 5 menit (sopan terhadap batas 60 req/menit BMKG)
 const NOWCAST_DETAIL_TTL_MS = 5 * 60 * 1000;
 const NOWCAST_STALE_MS = 15 * 60 * 1000;
@@ -437,6 +438,17 @@ export function registerBmkgRoutes(
         }
         const text = await res.text();
         const fetchedAtMs = Date.now();
+        if (memCache.size >= MAX_BMKG_MEM_CACHE) {
+          for (const [k, v] of memCache.entries()) {
+            if (fetchedAtMs - v.fetchedAtMs > staleThresholdMs) {
+              memCache.delete(k);
+            }
+          }
+          if (memCache.size >= MAX_BMKG_MEM_CACHE) {
+            const oldestKey = memCache.keys().next().value;
+            if (oldestKey) memCache.delete(oldestKey);
+          }
+        }
         memCache.set(cacheKey, { value: text, fetchedAtMs });
         return { value: text, fetchedAtMs, stale: false };
       } catch {

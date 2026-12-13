@@ -71,7 +71,7 @@ Warga di sekitar gunung api, zona rawan gerakan tanah, atau daerah rawan gempa m
 | `GET /api/statistik?periode=7` | `/api/v2/geohazard-dashboard/statistics` | Jumlah VAR/VEN/VONA tercatat |
 | `GET /api/kesehatan` | Internal server | Healthcheck layanan (tanpa rahasia/kredensial) |
 
-### C. Endpoint Aditif `v0.4` (Peta Layer WMS Resmi `pmbgi:*` & Jalur ke Titik Aman)
+### C. Endpoint Aditif `v0.4–v0.5` (Peta WMS `pmbgi:*`, Jalur Titik Aman, Kontak BPBD, Data Terbuka BMKG & Feed Atom 1.0)
 
 | Endpoint Backend | Sumber Resmi / Layanan Open Source | Ringkasan & Kebijakan |
 | :--- | :--- | :--- |
@@ -147,7 +147,8 @@ Templat reverse proxy HTTPS tersedia di [`Caddyfile`](Caddyfile).
 ```bash
 npm run typecheck      # Pengecekan tipe TypeScript ketat (exit 0)
 npm run build          # Kompilasi produksi ke dist/ (exit 0)
-npm test               # Vitest: 8 suite, 32 skenario (100% 18 JSON Schema v0.2.1 + 3 JSON Schema v0.4 Ajv2020, v0.3, v0.5 BMKG & Atom feed, kontak BPBD, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge)
+npm test               # Vitest: 8 suite, 34 skenario (100% 18 JSON Schema v0.2.1 + 3 JSON Schema v0.4 Ajv2020, v0.3, v0.5 BMKG & Atom feed, kontak BPBD, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge)
+npm audit              # Audit seluruh dependensi (prod + dev): found 0 vulnerabilities
 npm audit --omit=dev   # Audit dependensi produksi: found 0 vulnerabilities (0 High/Critical)
 ```
 
@@ -155,6 +156,7 @@ npm audit --omit=dev   # Audit dependensi produksi: found 0 vulnerabilities (0 H
 
 ## 7. Kepatuhan Lisensi, Pernyataan AI & Pemusnahan Data NDA (H+7)
 
+- **Kontrak API Internal:** [`docs/KONTRAK-API.md`](docs/KONTRAK-API.md)
 - **SBOM & Lisensi Komponen (`Peraturan 6.5` & `Tech 10.7`):** [`docs/SBOM-DAN-LISENSI-BACKEND.md`](docs/SBOM-DAN-LISENSI-BACKEND.md)
 - **Pernyataan Penggunaan AI (`Tech 9`):** [`docs/AI-DISCLOSURE-BACKEND.md`](docs/AI-DISCLOSURE-BACKEND.md)
 - **Pemusnahan Data NDA H+7 (`NDA Pasal 7(1)`):**

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  aggregateMawarAbuFromVona,
   convertUtcToLocalWaktu,
   deriveVarPeriode,
   extractDeterministicKerentanan,
@@ -8,12 +9,14 @@ import {
   normalizeDateOnly,
   normalizeGerakanTanahDetail,
   normalizeGerakanTanahListItem,
+  normalizeKamera,
   normalizeLocalDateTime,
   normalizePagA,
   normalizePagB,
   normalizePagC,
   normalizeVolcanoNameKey,
   parseDailySeismicFromVars,
+  toPublicMagmaWebUrl,
   volcanoMatchesKabupaten,
 } from "../src/magma/normalizers.js";
 
@@ -200,5 +203,51 @@ describe("Normalisasi 15 Quirk MAGMA API v2", () => {
         tektonikLokal: 0,
       },
     ]);
+  });
+
+  it("v0.5.1: toPublicMagmaWebUrl memblokir URL API /api/v2/, VONA tidak salah tangkap koordinat 1-huruf, dan kamera.diambil selalu non-null", () => {
+    expect(
+      toPublicMagmaWebUrl(
+        "https://vsi.esdm.go.id/data/api/v2/volcano/var/MER",
+        "https://magma.esdm.go.id/v1/gunung-api/laporan",
+      ),
+    ).toBe("https://magma.esdm.go.id/v1/gunung-api/laporan");
+    expect(
+      toPublicMagmaWebUrl(
+        "https://magma.esdm.go.id/volcano/activity-report/abc/detail",
+        "https://magma.esdm.go.id",
+      ),
+    ).toBe("https://magma.esdm.go.id/volcano/activity-report/abc/detail");
+
+    const mawar = aggregateMawarAbuFromVona([
+      {
+        cu_code: "ORANGE",
+        vch_other: "",
+        description: "Position 7.54 S, 110.44 E, ash intensity N/A, ash cloud moving to northwest.",
+      },
+      {
+        cu_code: "YELLOW",
+        vch_other: "SW",
+        description: "Volcano location 8.10 S 112.92 E.",
+      },
+    ]);
+    expect(mawar.distribusiArah).toEqual([
+      { arah: "Barat Laut", jumlah: 1 },
+      { arah: "Barat Daya", jumlah: 1 },
+    ]);
+
+    const cam = normalizeKamera(
+      {
+        id: "SMR:GLD1:CCTV:0",
+        station: "GLD1",
+        sensor: "CCTV",
+        captured_at: null,
+        urls: ["https://vsi.esdm.go.id/outpost-hub/visual-images/render/test.jpg"],
+      },
+      ["vsi.esdm.go.id"],
+    );
+    expect(cam).not.toBeNull();
+    expect(typeof cam?.diambil).toBe("string");
+    expect(cam?.diambil.length).toBeGreaterThan(10);
   });
 });

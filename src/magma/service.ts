@@ -26,6 +26,7 @@ import {
   normalizePagC,
   normalizeRegionToken,
   normalizeVarItem,
+  toPublicMagmaWebUrl,
   toWibIso,
 } from "./normalizers.js";
 
@@ -176,10 +177,10 @@ export class MagmaService {
     );
 
     const statusObj = (statusRes.payload ?? {}) as Record<string, unknown>;
-    const tautan =
-      typeof statusObj.url === "string" && statusObj.url.startsWith("https://")
-        ? statusObj.url
-        : "https://magma.esdm.go.id/v1/gunung-api/tingkat-aktivitas";
+    const tautan = toPublicMagmaWebUrl(
+      statusObj.url,
+      "https://magma.esdm.go.id/v1/gunung-api/tingkat-aktivitas",
+    );
 
     return {
       entries,
@@ -264,7 +265,7 @@ export class MagmaService {
       { volcano_code: upper, page: 0, size: 20 },
       {
         cacheKey: `v2:volcano:visual:${upper}`,
-        ttlMs: 3 * MINUTE, // MASTER-PLAN §2.C.3: visual maks 3 menit
+        ttlMs: 3 * MINUTE, // KONTRAK §5: kamera visual maks 3 menit
         staleThresholdMs: 3 * MINUTE,
         tautanSumber: "https://magma.esdm.go.id",
       },
@@ -386,10 +387,10 @@ export class MagmaService {
     }
 
     const shareObj = (varRes?.rawVar?.share ?? null) as Record<string, unknown> | null;
-    const tautan =
-      (typeof shareObj?.url === "string" && shareObj.url.startsWith("https://")
-        ? shareObj.url
-        : master.url) ?? "https://magma.esdm.go.id";
+    const tautan = toPublicMagmaWebUrl(
+      shareObj?.url ?? master.url,
+      "https://magma.esdm.go.id/v1/gunung-api/laporan",
+    );
 
     return {
       detail,
@@ -581,6 +582,10 @@ export class MagmaService {
   public rememberGroundMovementItems(items: TanggapanGerakanTanah[]): void {
     for (const item of items) {
       if (!item.id) continue;
+      if (!this.gmMetaMap.has(item.id) && this.gmMetaMap.size >= 1_000) {
+        const oldest = this.gmMetaMap.keys().next().value;
+        if (oldest) this.gmMetaMap.delete(oldest);
+      }
       const prev = this.gmMetaMap.get(item.id);
       this.gmMetaMap.set(item.id, {
         titik: item.titik,
