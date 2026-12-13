@@ -139,7 +139,7 @@ export class PushWorker {
         this.config.vapidPrivateKey,
       );
       this.sendPush = async (sub, payloadJson) => {
-        await webPush.sendNotification(sub, payloadJson, { TTL: 3600 });
+        await webPush.sendNotification(sub, payloadJson, { TTL: 3600, urgency: "high" });
       };
     }
   }
