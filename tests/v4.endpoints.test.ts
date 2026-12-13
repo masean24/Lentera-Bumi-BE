@@ -372,6 +372,7 @@ describe("Kontrak v0.4 — Peta Layer WMS Resmi pmbgi:* & Jalur ke Titik Aman", 
     });
     expect(rSleman.statusCode).toBe(200);
     const bSleman = rSleman.json();
+    expect(bSleman.meta.sumber).toBe("Direktori Publik BPBD & BNPB");
     expect(bSleman.data.bpbdKabupaten?.nama).toBe("BPBD Kabupaten Sleman");
     expect(bSleman.data.bpbdKabupaten?.telepon).toBe("0821-2510-1212");
     expect(bSleman.data.bpbdProvinsi?.nama).toBe("BPBD Provinsi DI Yogyakarta");

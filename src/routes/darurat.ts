@@ -5,8 +5,13 @@ import {
   SUMBER_DIREKTORI_BPBD,
   lookupBpbdContacts,
 } from "../data/bpbdContacts.js";
-import { buildMeta, toWibIso } from "../magma/normalizers.js";
-import { AppError, type KontakDaruratData, type Respons } from "../types.js";
+import { toWibIso } from "../magma/normalizers.js";
+import {
+  AppError,
+  SUMBER_DARURAT,
+  type KontakDaruratData,
+  type ResponsDarurat,
+} from "../types.js";
 
 const kontakQuerySchema = z
   .object({
@@ -52,14 +57,15 @@ export function registerDaruratRoutes(app: FastifyInstance): void {
       sumberDirektori: SUMBER_DIREKTORI_BPBD,
     };
 
-    const response: Respons<KontakDaruratData> = {
+    const response: ResponsDarurat<KontakDaruratData> = {
       data,
-      meta: buildMeta({
+      meta: {
+        sumber: SUMBER_DARURAT,
         diperbaruiSumber: "2026-12-12T12:00:00+07:00",
         diambil: toWibIso(),
         basi: false,
         tautanSumber: bpbdKabupaten?.situsResmi ?? bpbdProvinsi?.situsResmi ?? "https://bnpb.go.id",
-      }),
+      },
     };
 
     return reply

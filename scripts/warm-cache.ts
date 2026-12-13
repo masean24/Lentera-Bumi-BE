@@ -152,10 +152,10 @@ async function main(): Promise<void> {
   const provRes = await warmGet<{ data?: Array<{ id: string }> }>("/api/wilayah/provinsi");
   const provIds = (provRes?.data ?? []).map((p) => p.id).filter(Boolean);
   for (const pid of provIds) {
-    await warmGet(`/api/wilayah/provinsi/${encodeURIComponent(pid)}/kabupaten`);
+    await warmGet(`/api/wilayah/kabupaten?provinsi=${encodeURIComponent(pid)}`);
   }
   for (const kid of PRIORITY_KABUPATEN_IDS) {
-    await warmGet(`/api/wilayah/kabupaten/${encodeURIComponent(kid)}/kecamatan`);
+    await warmGet(`/api/wilayah/kecamatan?kabupaten=${encodeURIComponent(kid)}`);
   }
   console.log(
     `[6/6] Wilayah: ${provIds.length} provinsi (seluruh kabupaten) + ${PRIORITY_KABUPATEN_IDS.length} kabupaten kunci (kecamatan) selesai`,

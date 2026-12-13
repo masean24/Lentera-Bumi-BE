@@ -513,6 +513,21 @@ export interface ResponsBmkg<T> {
   meta: MetaBmkg;
 }
 
+export const SUMBER_DARURAT = "Direktori Publik BPBD & BNPB" as const;
+
+export interface MetaDarurat {
+  sumber: typeof SUMBER_DARURAT;
+  diperbaruiSumber: string | null;
+  diambil: string;
+  basi: boolean;
+  tautanSumber: string | null;
+}
+
+export interface ResponsDarurat<T> {
+  data: T;
+  meta: MetaDarurat;
+}
+
 export type TingkatCapBmkg = "Extreme" | "Severe" | "Moderate" | "Minor" | "Unknown";
 
 export interface PeringatanCuacaItem {
