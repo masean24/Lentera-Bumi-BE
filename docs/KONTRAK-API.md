@@ -97,7 +97,7 @@ type Waktu = {
 };
 ```
 
-Teks dari MAGMA (`rekomendasi`, `deskripsi`) diteruskan apa adanya. Bila sumbernya HTML, backend membersihkannya dengan sanitizer berdaftar putih (`p`, `br`, `ol`, `ul`, `li`, `strong`, `em`) dan mengirimnya di field berakhiran `Html`. Frontend tidak menyuntikkan HTML lain.
+Teks dari MAGMA (`rekomendasi`, `deskripsi`) diteruskan apa adanya. Bila sumbernya HTML, backend membersihkannya dengan sanitizer berdaftar putih (`p`, `br`, `ol`, `ul`, `li`, `strong`, `em`; khusus `contentHtml` pada detail laporan khusus juga mengizinkan `h2`, `h3`, `h4`, `table`, `thead`, `tbody`, `tr`, `th`, `td` tanpa atribut maupun skema URL) dan mengirimnya di field berakhiran `Html`. Frontend tidak menyuntikkan HTML lain.
 
 ## 3. Endpoint
 
@@ -551,3 +551,4 @@ Service worker juga menilai kesegaran di sisi klien saat offline, memakai `meta.
 | 0.5 | 12 Des 2026 | Opsi 3: tambah `GET /api/bmkg/peringatan-cuaca` (CAP v1.2 BMKG), `GET /api/bmkg/gempa-terkini` (TEWS BMKG) dengan atribusi terpisah `meta.sumber = "BMKG"`, dan `GET /api/feed/kabar.xml` (Atom 1.0, 30 entri terbaru PVMBG). |
 | 0.5.1 | 13 Des 2026 | Audit & hardening: pemisahan Kota vs Kabupaten di `/api/darurat/kontak`, pencegahan tautan `/api/v2/` pada `meta.tautanSumber`, `kamera.diambil` non-null, perbaikan pemulihan `MAGMA_BEARER_TOKEN`, antrean serial Nominatim, dan upgrade `vitest` 5.1.2 (0 CVE pada `npm audit` maupun `--omit=dev`). |
 | 0.6.0 | 13 Des 2026 | Multi-rumah Web Push (melepas `UNIQUE(endpoint_hash)` dengan migrasi idempoten hingga maks. 3 lokasi pantauan per perangkat + pembersihan massal `404/410 Gone`) dan penambahan endpoint aditif `GET /api/bmkg/peringatan-cuaca/peta` berisi poligon GeoJSON resmi `<area><polygon>` CAP v1.2 BMKG. |
+| 0.6.1 | 13 Des 2026 | Perbaikan audit live kompatibel-mundur: `routerOptions.maxParamLength: 256` + `frameworkErrors` `RespGagal` & slug `/api/laporan-khusus/:route` hingga 200 karakter; `OSRM_FOOT_BASE_URL` (FOSSGIS foot, BSD-2-Clause) + guard kecepatan jalan kaki `> 2,2 m/s -> estimasiMenit: null`; `riwayatStatus.transisi: []` saat level konstan + paginasi berbatas `tren-gempa` (maks. 4 hal) & `mawar-abu` (maks. 5 hal); `sanitizePressReleaseHtml` (`h2–h4`, `table` tanpa atribut/skrip) khusus detail laporan khusus; deduplikasi prefiks `bahayaAsal` & verifikasi HEAD foto pada `/api/gunung-api/:kode/laporan`. |

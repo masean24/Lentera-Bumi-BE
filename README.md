@@ -61,13 +61,13 @@ Warga di sekitar gunung api, zona rawan gerakan tanah, atau daerah rawan gempa m
 
 | Endpoint Backend | Endpoint Resmi MAGMA Open API v2 | Ringkasan |
 | :--- | :--- | :--- |
-| `GET /api/gunung-api/:kode/tren-gempa?hari=30` | `/volcano/var/:code`, `/visual`, `/helicorder`, `/api/public/cap/ven/:uuid` | Pos pengamatan, transisi status, hitungan gempa harian murni (tanpa persentil/skor), rekomendasi asli, & poligon CAP resmi |
+| `GET /api/gunung-api/:kode/tren-gempa?hari=30` | `/volcano/var/:code` (paginasi berbatas maks. 4 hal, cache per hal), `/visual`, `/helicorder`, `/api/public/cap/ven/:uuid` | Pos pengamatan, transisi status nyata (`[]` bila level konstan), hitungan gempa harian murni (tanpa persentil/skor), rekomendasi asli, & poligon CAP resmi |
 | `GET /api/gunung-api/:kode/kamera` | `/api/v2/volcano/visual?volcano_code=` | Kamera `CCTV`/`IRCAM`/`THERMAL` lewat `/api/gambar?u=` (TTL 3 mnt) |
-| `GET /api/gunung-api/:kode/laporan?halaman=1` | `/api/v2/volcano/var/:code` & `/var/filter` | Riwayat VAR berhalaman |
+| `GET /api/gunung-api/:kode/laporan?halaman=1` | `/api/v2/volcano/var/:code` & `/var/filter` | Riwayat VAR berhalaman + verifikasi foto HEAD ter-cache 10 mnt (`null` bila 404) |
 | `GET /api/gunung-api/:kode/letusan?halaman=1` | `/api/v2/volcano/ven/filter?code=` | Riwayat letusan berhalaman |
-| `GET /api/gunung-api/:kode/mawar-abu` | `/api/v2/volcano/vona/filter?code=` (cache 24 jam) | Distribusi arah & warna historis VONA murni (tanpa label aman/tidak aman) |
+| `GET /api/gunung-api/:kode/mawar-abu` | `/api/v2/volcano/vona/filter?code=` (maks. 5 hal = 75 VONA, cache 24 jam) | Distribusi arah & warna historis VONA murni (tanpa label aman/tidak aman) |
 | `GET /api/kabar-terbaru` | `/api/v2/home/esdm`, `/geohazard-dashboard/rektek`, `/volcano/ven` | Ringkasan kabar lintas bencana |
-| `GET /api/laporan-khusus`, `/:route` | `/api/v2/press-release`, `/:route` | Daftar & isi lengkap laporan khusus PVMBG (detail cache >= 30 mnt) |
+| `GET /api/laporan-khusus`, `/:route` | `/api/v2/press-release`, `/:route` | Daftar & isi lengkap laporan khusus PVMBG (slug s.d. 200 char, `h2–h4` & `table` tersanitasi ketat tanpa atribut/skrip, detail cache >= 30 mnt) |
 | `GET /api/statistik?periode=7` | `/api/v2/geohazard-dashboard/statistics` | Jumlah VAR/VEN/VONA tercatat |
 | `GET /api/kesehatan` | Internal server | Healthcheck layanan (tanpa rahasia/kredensial) |
 
@@ -77,7 +77,7 @@ Warga di sekitar gunung api, zona rawan gerakan tanah, atau daerah rawan gempa m
 | :--- | :--- | :--- |
 | `GET /api/peta/layer` | 7 layer resmi `pmbgi:*` WMS PVMBG (`0` kuota `/api/v2`) | Daftar 7 layer resmi (`KRB_GA_2023_KSP`, `ga_rek`, `zkgt_indonesia`, `krb_gempa_bumi_indonesia`, `krb_tsunami_indonesia`, `peta_potensi_tsunami_indonesia`, `prakiraan_{YYYY}_{M}` dengan fallback otomatis bulan lalu) |
 | `GET /api/peta/wms` | `/api/public/geohazard/map-layer/wms` (`GetLegendGraphic`) | Proxy legenda PNG ter-cache **24 jam** + `X-Diperbarui-Sumber` + `ETag`/`304`; menolak `GetCapabilities`, `GetMap`, `GetFeatureInfo`, dan layer di luar whitelist `pmbgi:*` |
-| `POST /api/evakuasi/titik-aman` | `/api/public/geohazard/my-location`, `/v2/volcano/vona/filter`, OSM Nominatim + Photon/Overpass + OSRM (`BSD-2-Clause`, seluruhnya self-hostable) | **Nol cache & nol log koordinat** (`Cache-Control: no-store`); hitung sektor aman menjauhi puncak/pantai & menghindari arah abu VONA aktif, temukan tempat umum bernama via OSM Nominatim (patuh `<= 1 req/dtk`) + cadangan Photon/Overpass, verifikasi seluruh kandidat secara berurutan ke `my-location` MAGMA (hanya kandidat terverifikasi aman yang dikembalikan), rute OSRM + fallback `garis-kompas`, serta disclaimer bukan jalur resmi BPBD/BNPB |
+| `POST /api/evakuasi/titik-aman` | `/api/public/geohazard/my-location`, `/v2/volcano/vona/filter`, OSM Nominatim + Photon/Overpass + OSRM driving & foot (`OSRM_BASE_URL` / `OSRM_FOOT_BASE_URL` FOSSGIS BSD-2-Clause, self-hostable) | **Nol cache & nol log koordinat** (`Cache-Control: no-store`); hitung sektor aman menjauhi puncak/pantai & menghindari arah abu VONA aktif, temukan tempat umum bernama via OSM Nominatim (patuh `<= 1 req/dtk`) + cadangan Photon/Overpass, verifikasi seluruh kandidat secara berurutan ke `my-location` MAGMA (hanya kandidat terverifikasi aman yang dikembalikan), rute OSRM + guard kecepatan jalan kaki `> 2,2 m/s -> estimasiMenit: null` + fallback `garis-kompas`, serta disclaimer bukan jalur resmi BPBD/BNPB |
 | `GET /api/darurat/kontak` | Direktori resmi BPBD (`.go.id`) & layanan darurat nasional (`112/117/115/119`) | Nomor BPBD kabupaten & provinsi terverifikasi berdasarkan `?kodeKabupaten=` (4/6 digit BPS sesuai MAGMA), `?kabupaten=`, atau `?provinsi=`; tanpa koordinat & `0` kuota MAGMA |
 | `GET /api/bmkg/peringatan-cuaca` | Data Terbuka BMKG Nowcast CAP v1.2 (`bmkg.go.id/alerts/nowcast/id`, *public domain*) | Peringatan dini cuaca aktif berbasis nama kabupaten/provinsi (nol koordinat, cache 5 mnt, `meta.sumber = "BMKG"`, `tautan` khusus `https://*.bmkg.go.id`) |
 | `GET /api/bmkg/peringatan-cuaca/peta` | Poligon resmi `<area><polygon>` CAP v1.2 BMKG (berbagi cache 5 mnt) | Poligon GeoJSON wilayah peringatan cuaca ekstrem aktif se-Indonesia (`?provinsi=` opsional) untuk lapisan hujan di Peta Risiko (`meta.sumber = "BMKG"` terpisah) |
@@ -148,7 +148,7 @@ Templat reverse proxy HTTPS tersedia di [`Caddyfile`](Caddyfile).
 ```bash
 npm run typecheck      # Pengecekan tipe TypeScript ketat (exit 0)
 npm run build          # Kompilasi produksi ke dist/ (exit 0)
-npm test               # Vitest: 8 suite, 36 skenario (100% 18 JSON Schema v0.2.1 + 3 JSON Schema v0.4 Ajv2020, v0.3, v0.5–v0.6 BMKG + poligon CAP & Atom feed, multi-rumah push maks. 3/perangkat, kontak BPBD, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge)
+npm test               # Vitest: 9 suite, 42 skenario (100% 18 JSON Schema v0.2.1 + 3 JSON Schema v0.4 Ajv2020, v0.3, v0.5–v0.6.1 BMKG + poligon CAP & Atom feed, multi-rumah push maks. 3/perangkat, kontak BPBD, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge, & audit fixes v0.6.1)
 npm audit              # Audit seluruh dependensi (prod + dev): found 0 vulnerabilities
 npm audit --omit=dev   # Audit dependensi produksi: found 0 vulnerabilities (0 High/Critical)
 ```

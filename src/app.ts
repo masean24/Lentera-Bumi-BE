@@ -1,5 +1,5 @@
 import helmet from "@fastify/helmet";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import type { AppConfig } from "./config.js";
 import type { StorageRepository } from "./db/repository.js";
 import { type FetchLike, MagmaClient } from "./magma/client.js";
@@ -31,6 +31,7 @@ export interface BuildAppOptions {
   config: AppConfig;
   repo: StorageRepository;
   fetchImpl?: FetchLike;
+  headFetchImpl?: FetchLike;
   mediaFetchImpl?: FetchLike;
   wmsFetchImpl?: FetchLike;
   evakuasiFetchImpl?: FetchLike;
@@ -98,6 +99,39 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
 
   const app = Fastify({
     bodyLimit: 65_536, // 64 KB — nol upload berkas (Ketentuan Teknis 7.1)
+    routerOptions: {
+      maxParamLength: 256, // Dukung slug laporan khusus panjang (selaras FE ROUTE_SAH 200 char)
+    },
+    frameworkErrors(err, _req, reply) {
+      const r = reply as unknown as FastifyReply;
+      if (err.code === "FST_ERR_MAX_PARAM_LENGTH") {
+        const body: RespGagal = {
+          galat: {
+            kode: "MASUKAN_TIDAK_SAH",
+            pesan: "Parameter URL melebihi panjang maksimum yang diizinkan.",
+          },
+        };
+        r.status(400).send(body);
+        return;
+      }
+      if (err.code === "FST_ERR_BAD_URL") {
+        const body: RespGagal = {
+          galat: {
+            kode: "MASUKAN_TIDAK_SAH",
+            pesan: "Format URL permintaan tidak valid.",
+          },
+        };
+        r.status(400).send(body);
+        return;
+      }
+      const body: RespGagal = {
+        galat: {
+          kode: "GALAT_SERVER",
+          pesan: "Terjadi gangguan sementara pada server. Silakan coba lagi.",
+        },
+      };
+      r.status(500).send(body);
+    },
     logger: {
       level: config.logLevel,
       redact: {
@@ -204,6 +238,7 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
     client,
     repo,
     logger: app.log,
+    headFetchImpl: options.headFetchImpl,
   });
 
   const worker = new PushWorker({

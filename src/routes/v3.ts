@@ -40,6 +40,25 @@ import {
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
+const TREN_VAR_MAX_PAGES = 4;
+const TREN_VAR_PAGE_DELAY_MS = 120;
+const MAWAR_ABU_MAX_PAGES = 5;
+const MAWAR_ABU_PAGE_DELAY_MS = 150;
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function extractVarDate(rawVar: Record<string, unknown>): string | null {
+  const lap = (rawVar.laporan_terakhir ?? rawVar) as Record<string, unknown>;
+  const nomor = String(lap.noticenumber ?? "").trim();
+  return (
+    normalizeDateOnly(lap.tanggal) ??
+    (nomor.length >= 8
+      ? `${nomor.slice(0, 4)}-${nomor.slice(4, 6)}-${nomor.slice(6, 8)}`
+      : null)
+  );
+}
 
 const kodeParamSchema = z.object({
   kode: z
@@ -90,7 +109,7 @@ const routeSlugSchema = z.object({
   route: z
     .string()
     .trim()
-    .regex(/^[A-Za-z0-9_-]{1,160}$/, "Slug laporan khusus tidak valid"),
+    .regex(/^[A-Za-z0-9_-]{1,200}$/, "Slug laporan khusus tidak valid"),
 });
 
 const statistikQuerySchema = z.object({
@@ -176,12 +195,69 @@ export function registerV3Routes(app: FastifyInstance, service: MagmaService): v
         .catch(() => null),
     ]);
 
-    const rawVarItems = varListRes
-      ? normalizePagA<Record<string, unknown>>(varListRes.payload, 1).items
-      : [];
-    const varItems = rawVarItems.filter((v) => {
-      const lap = (v.laporan_terakhir ?? v) as Record<string, unknown>;
-      const tgl = normalizeDateOnly(lap.tanggal);
+    const allRawVarItems: Array<Record<string, unknown>> = [];
+    const seenNotice = new Set<string>();
+    const appendUniqueVars = (items: Array<Record<string, unknown>>): void => {
+      for (const item of items) {
+        const lap = (item.laporan_terakhir ?? item) as Record<string, unknown>;
+        const notice = String(lap.noticenumber ?? "").trim();
+        if (notice) {
+          if (seenNotice.has(notice)) continue;
+          seenNotice.add(notice);
+        }
+        allRawVarItems.push(item);
+      }
+    };
+    const hasItemBeforeCutoff = (items: Array<Record<string, unknown>>): boolean =>
+      items.some((v) => {
+        const tgl = extractVarDate(v);
+        return Boolean(tgl && tgl < cutoffDateStr);
+      });
+
+    let anyVarBasi = Boolean(varListRes?.meta.basi);
+    if (varListRes) {
+      const pag1 = normalizePagA<Record<string, unknown>>(varListRes.payload, 1);
+      appendUniqueVars(pag1.items);
+
+      let totalPages = pag1.totalPages;
+      let prevFromCache = varListRes.fromCache;
+
+      if (
+        pag1.items.length > 0 &&
+        totalPages > 1 &&
+        !hasItemBeforeCutoff(pag1.items)
+      ) {
+        for (let p = 2; p <= TREN_VAR_MAX_PAGES && p <= totalPages; p++) {
+          if (!prevFromCache && service.appConfig.magmaMode !== "mock") {
+            await sleepMs(TREN_VAR_PAGE_DELAY_MS);
+          }
+          const pageRes = await service.clientInstance
+            .fetchAuthJson<unknown>(
+              `/api/v2/volcano/var/${encodeURIComponent(kode)}`,
+              { page: p },
+              {
+                cacheKey: `v2:volcano:var:${kode}:p${p}`,
+                ttlMs: 15 * MINUTE,
+                staleThresholdMs: 1 * HOUR,
+              },
+            )
+            .catch(() => null);
+          if (!pageRes) break;
+          prevFromCache = pageRes.fromCache;
+          if (pageRes.meta.basi) anyVarBasi = true;
+          const pagePag = normalizePagA<Record<string, unknown>>(pageRes.payload, p);
+          if (pagePag.totalPages > 0) {
+            totalPages = pagePag.totalPages;
+          }
+          if (pagePag.items.length === 0) break;
+          appendUniqueVars(pagePag.items);
+          if (hasItemBeforeCutoff(pagePag.items)) break;
+        }
+      }
+    }
+
+    const varItems = allRawVarItems.filter((v) => {
+      const tgl = extractVarDate(v);
       return !tgl || tgl >= cutoffDateStr;
     });
 
@@ -216,21 +292,24 @@ export function registerV3Routes(app: FastifyInstance, service: MagmaService): v
     const chronVars = [...varItems].sort((a, b) => {
       const la = (a.laporan_terakhir ?? a) as Record<string, unknown>;
       const lb = (b.laporan_terakhir ?? b) as Record<string, unknown>;
-      return String(la.noticenumber ?? "").localeCompare(String(lb.noticenumber ?? ""));
+      const na = String(la.noticenumber ?? "").trim() || (extractVarDate(a) ?? "");
+      const nb = String(lb.noticenumber ?? "").trim() || (extractVarDate(b) ?? "");
+      return na.localeCompare(nb);
     });
-    const transisi: Array<{ tanggal: string; level: Level }> = [];
+    const rawTransisi: Array<{ tanggal: string; level: Level }> = [];
     let prevAngka: number | null = null;
     for (const v of chronVars) {
       const ga = (v.gunung_api ?? {}) as Record<string, unknown>;
-      const lap = (v.laporan_terakhir ?? v) as Record<string, unknown>;
-      const tanggal = normalizeDateOnly(lap.tanggal);
+      const tanggal = extractVarDate(v);
       if (!tanggal || ga.status === undefined) continue;
-      const lvl = normalizeLevel(ga.status);
+      const lvl = normalizeLevel(ga.status, ga.status_teks);
       if (prevAngka !== lvl.angka) {
-        transisi.push({ tanggal, level: lvl });
+        rawTransisi.push({ tanggal, level: lvl });
         prevAngka = lvl.angka;
       }
     }
+    // Bila seluruh VAR di jendela memiliki level sama (tidak ada perubahan status nyata), kirim []
+    const transisi = rawTransisi.length >= 2 ? rawTransisi : [];
 
     const jumlahGuguranPerHari = parseDailySeismicFromVars(varItems);
 
@@ -284,7 +363,7 @@ export function registerV3Routes(app: FastifyInstance, service: MagmaService): v
       meta: buildMeta({
         diperbaruiSumber: varListRes?.meta.diperbaruiSumber ?? masterMeta.diperbaruiSumber,
         diambil: masterMeta.diambil,
-        basi: masterMeta.basi || Boolean(varListRes?.meta.basi),
+        basi: masterMeta.basi || anyVarBasi,
         tautanSumber: toPublicMagmaWebUrl(
           master.url,
           "https://magma.esdm.go.id/v1/gunung-api/laporan",
@@ -353,9 +432,33 @@ export function registerV3Routes(app: FastifyInstance, service: MagmaService): v
       ? normalizePagB<Record<string, unknown>>(res.payload, halaman)
       : normalizePagA<Record<string, unknown>>(res.payload, halaman);
 
-    const item = pag.items.map((row) =>
-      normalizeVarRingkas(row, master.zona, service.appConfig.magmaImageHosts),
-    );
+    const pairs = pag.items.map((row) => {
+      const normalized = normalizeVarRingkas(row, master.zona, service.appConfig.magmaImageHosts);
+      const lapObj = (row.laporan_terakhir ?? row) as Record<string, unknown>;
+      const visObj = (lapObj.visual ?? {}) as Record<string, unknown>;
+      const rawPhoto = typeof visObj.foto === "string" ? visObj.foto.trim() : null;
+      return { item: normalized, rawPhoto };
+    });
+
+    // Verifikasi eksistensi foto via HEAD ter-cache 10 menit (0 kuota Bearer MAGMA, konkurensi terbatas)
+    const toVerify = pairs.filter((p) => p.item.foto && p.rawPhoto);
+    if (toVerify.length > 0) {
+      const concurrency = 4;
+      let cursor = 0;
+      const worker = async (): Promise<void> => {
+        while (cursor < toVerify.length) {
+          const current = toVerify[cursor++]!;
+          if (!(await service.verifyImageExists(current.rawPhoto))) {
+            current.item.foto = null;
+          }
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(concurrency, toVerify.length) }, () => worker()),
+      );
+    }
+
+    const item = pairs.map((p) => p.item);
 
     const response: Respons<DaftarBerhalaman<LaporanVarRingkas>> = {
       data: { item, halaman: pag.page, totalHalaman: pag.totalPages },
@@ -648,20 +751,70 @@ export function registerV3Routes(app: FastifyInstance, service: MagmaService): v
       },
     );
 
-    const pag = normalizePagA<Record<string, unknown>>(res.payload, 1);
-    const { distribusiArah, distribusiWarna } = aggregateMawarAbuFromVona(pag.items);
+    const pag1 = normalizePagA<Record<string, unknown>>(res.payload, 1);
+    const allVonaItems: Array<Record<string, unknown>> = [];
+    const seenVona = new Set<string>();
+    const appendUniqueVonas = (items: Array<Record<string, unknown>>): void => {
+      for (const item of items) {
+        const key = String(item.uuid ?? item.noticenumber ?? "").trim();
+        if (key) {
+          if (seenVona.has(key)) continue;
+          seenVona.add(key);
+        }
+        allVonaItems.push(item);
+      }
+    };
+    appendUniqueVonas(pag1.items);
+
+    let totalPages = pag1.totalPages;
+    let prevFromCache = res.fromCache;
+    let anyBasi = res.meta.basi;
+
+    if (pag1.items.length > 0 && totalPages > 1) {
+      for (let p = 2; p <= MAWAR_ABU_MAX_PAGES && p <= totalPages; p++) {
+        if (!prevFromCache && service.appConfig.magmaMode !== "mock") {
+          await sleepMs(MAWAR_ABU_PAGE_DELAY_MS);
+        }
+        const pageRes = await service.clientInstance
+          .fetchAuthJson<unknown>(
+            "/api/v2/volcano/vona/filter",
+            { code: kode, start_date: startStr, page: p },
+            {
+              cacheKey: `v2:volcano:vona:mawar-abu:${kode}:p${p}`,
+              ttlMs: 24 * HOUR, // Cache 24 jam per halaman
+              staleThresholdMs: 24 * HOUR,
+              tautanSumber: "https://magma.esdm.go.id/v1/vona",
+            },
+          )
+          .catch(() => null);
+        if (!pageRes) break;
+        prevFromCache = pageRes.fromCache;
+        if (pageRes.meta.basi) anyBasi = true;
+        const pagePag = normalizePagA<Record<string, unknown>>(pageRes.payload, p);
+        if (pagePag.totalPages > 0) {
+          totalPages = pagePag.totalPages;
+        }
+        if (pagePag.items.length === 0) break;
+        appendUniqueVonas(pagePag.items);
+      }
+    }
+
+    const { distribusiArah, distribusiWarna } = aggregateMawarAbuFromVona(allVonaItems);
 
     const data: MawarAbuData = {
       kode,
       nama: master.ringkas.nama,
       periodeMulai: startStr,
       periodeSelesai: endStr,
-      totalVona: pag.items.length,
+      totalVona: allVonaItems.length,
       distribusiArah,
       distribusiWarna,
     };
 
-    const response: Respons<MawarAbuData> = { data, meta: res.meta };
+    const response: Respons<MawarAbuData> = {
+      data,
+      meta: { ...res.meta, basi: anyBasi },
+    };
     return reply.status(200).send(response);
   });
 

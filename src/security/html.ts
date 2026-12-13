@@ -1,6 +1,18 @@
 import sanitizeHtml from "sanitize-html";
 
 const ALLOWED_HTML_TAGS = ["p", "br", "ol", "ul", "li", "strong", "em"];
+const ALLOWED_PRESS_RELEASE_HTML_TAGS = [
+  ...ALLOWED_HTML_TAGS,
+  "h2",
+  "h3",
+  "h4",
+  "table",
+  "thead",
+  "tbody",
+  "tr",
+  "th",
+  "td",
+];
 
 /**
  * Sanitasi HTML berbasis AST sesuai KONTRAK-API.md §2.3 & Ketentuan Teknis 7.1.
@@ -10,6 +22,20 @@ export function sanitizeHtmlSafe(dirty: string | null | undefined): string {
   if (!dirty || typeof dirty !== "string") return "";
   return sanitizeHtml(dirty, {
     allowedTags: ALLOWED_HTML_TAGS,
+    allowedAttributes: {},
+    allowedSchemes: [],
+    disallowedTagsMode: "discard",
+  }).trim();
+}
+
+/**
+ * Sanitasi HTML khusus isi Laporan Khusus / Rilis Pers PVMBG.
+ * Mempertahankan subjudul (h2–h4) dan tabel (table/thead/tbody/tr/th/td) tanpa atribut maupun skema URL.
+ */
+export function sanitizePressReleaseHtml(dirty: string | null | undefined): string {
+  if (!dirty || typeof dirty !== "string") return "";
+  return sanitizeHtml(dirty, {
+    allowedTags: ALLOWED_PRESS_RELEASE_HTML_TAGS,
     allowedAttributes: {},
     allowedSchemes: [],
     disallowedTagsMode: "discard",

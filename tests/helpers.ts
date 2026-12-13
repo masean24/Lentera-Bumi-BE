@@ -88,6 +88,7 @@ export async function createTestApp(
     repo,
     dnsLookup: overrides.dnsLookup ?? defaultPublicDnsMock,
     fetchImpl: overrides.fetchImpl,
+    headFetchImpl: overrides.headFetchImpl,
     mediaFetchImpl: overrides.mediaFetchImpl,
     wmsFetchImpl: overrides.wmsFetchImpl,
     evakuasiFetchImpl: overrides.evakuasiFetchImpl,

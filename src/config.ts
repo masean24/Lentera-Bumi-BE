@@ -28,6 +28,7 @@ export interface AppConfig {
   internalProxySecret: string;
   magmaImageHosts: string[];
   osrmBaseUrl: string;
+  osrmFootBaseUrl: string;
   nominatimBaseUrl: string;
   overpassBaseUrl: string;
   photonBaseUrl: string;
@@ -132,6 +133,14 @@ const rawEnvSchema = z.object({
       message: "OSRM_BASE_URL harus berupa URL HTTP/HTTPS",
     })
     .default("https://router.project-osrm.org"),
+  OSRM_FOOT_BASE_URL: z
+    .string()
+    .trim()
+    .url()
+    .refine((u) => u.startsWith("https://") || u.startsWith("http://"), {
+      message: "OSRM_FOOT_BASE_URL harus berupa URL HTTP/HTTPS",
+    })
+    .default("https://routing.openstreetmap.de/routed-foot"),
   NOMINATIM_BASE_URL: z
     .string()
     .trim()
@@ -209,6 +218,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     INTERNAL_PROXY_SECRET: env.INTERNAL_PROXY_SECRET ?? "",
     MAGMA_IMAGE_HOSTS: env.MAGMA_IMAGE_HOSTS,
     OSRM_BASE_URL: env.OSRM_BASE_URL || undefined,
+    OSRM_FOOT_BASE_URL: env.OSRM_FOOT_BASE_URL || undefined,
     NOMINATIM_BASE_URL: env.NOMINATIM_BASE_URL || undefined,
     OVERPASS_BASE_URL: env.OVERPASS_BASE_URL || undefined,
     PHOTON_BASE_URL: env.PHOTON_BASE_URL || undefined,
@@ -297,6 +307,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       "magma.esdm.go.id",
     ]).map((h) => h.toLowerCase()),
     osrmBaseUrl: parsed.OSRM_BASE_URL.replace(/\/+$/, ""),
+    osrmFootBaseUrl: parsed.OSRM_FOOT_BASE_URL.replace(/\/+$/, ""),
     nominatimBaseUrl: parsed.NOMINATIM_BASE_URL.replace(/\/+$/, ""),
     overpassBaseUrl: parsed.OVERPASS_BASE_URL.replace(/\/+$/, ""),
     photonBaseUrl: parsed.PHOTON_BASE_URL.replace(/\/+$/, ""),

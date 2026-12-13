@@ -1,4 +1,8 @@
-import { sanitizeHtmlSafe, stripHtmlToText } from "../security/html.js";
+import {
+  sanitizeHtmlSafe,
+  sanitizePressReleaseHtml,
+  stripHtmlToText,
+} from "../security/html.js";
 import { isAllowedMagmaImageHostSync } from "../security/ssrf.js";
 import {
   SUMBER_RESMI,
@@ -1481,7 +1485,7 @@ export function normalizePressReleaseDetail(
 
   return {
     ...base,
-    contentHtml: sanitizeHtmlSafe(String(raw.content ?? "")),
+    contentHtml: sanitizePressReleaseHtml(String(raw.content ?? "")),
     kategori: toStringList(raw.categories),
     tag: toStringList(raw.tags),
     lampiran: documents,

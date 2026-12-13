@@ -27,10 +27,11 @@ const NOMINATIM_MIN_GAP_MS = 1_050; // Patuhi kebijakan penggunaan OSM Nominatim
 const PHOTON_TIMEOUT_MS = 2_800;
 const OVERPASS_TIMEOUT_MS = 2_800;
 const OSRM_TIMEOUT_MS = 4_500;
+const MAX_WALKING_SPEED_MPS = 2.2; // ~7,92 km/jam — cegah ETA kecepatan mobil pada rute jalan kaki
 const TARGET_VERIFIED_CANDIDATES = 3; // 1 tujuanUtama + 2 alternatif (kontrak v0.4)
 const MAX_MAGMA_VERIFY_CHECKS = 6; // Sopan & anti-burst CSIRT ESDM (jeda 120 ms antar cek)
 const MAX_ROUTE_POINTS = 180;
-const OSM_USER_AGENT = "LenteraBumi/0.5.1 (+https://lenterabumi.web.id; mailto:admin@lenterabumi.web.id)";
+const OSM_USER_AGENT = "LenteraBumi/0.6.1 (+https://lenterabumi.web.id; mailto:admin@lenterabumi.web.id)";
 const PUBLIC_POI_CELL_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // Cache 6 jam khusus daftar gedung publik OSM per grid kasar 0,1° (~11 km), BUKAN koordinat warga!
 const MAX_PUBLIC_POI_CELLS = 200;
 
@@ -202,7 +203,7 @@ function groundMovementSeverity(tingkat: string | null | undefined): number {
   return 1;
 }
 
-function summarizeOriginHazards(hasil: HasilCekTitik): {
+export function summarizeOriginHazards(hasil: HasilCekTitik): {
   asalDalamZonaBahaya: boolean;
   bahayaAsal: string[];
 } {
@@ -218,21 +219,37 @@ function summarizeOriginHazards(hasil: HasilCekTitik): {
   }
   if (hasil.pemodelan) {
     inDanger = true;
-    bahayaAsal.push(`Pemodelan ${hasil.pemodelan.nama} (bukan KRB)`);
+    const nama = hasil.pemodelan.nama.trim();
+    const pemodelanLabel = /^pemodelan\b/i.test(nama) ? nama : `Pemodelan ${nama}`;
+    bahayaAsal.push(`${pemodelanLabel} (bukan KRB)`);
   }
   if (hasil.tsunami) {
     inDanger = true;
+    const tingkat = hasil.tsunami.tingkat.trim();
+    const tsunamiLabel = /^(?:zona\s+tsunami|krb\s+tsunami|kawasan\s+rawan\s+bencana\s+tsunami)\b/i.test(
+      tingkat,
+    )
+      ? tingkat
+      : `Zona Tsunami ${tingkat}`;
     bahayaAsal.push(
-      `Zona Tsunami ${hasil.tsunami.tingkat}${hasil.tsunami.wilayah ? ` (${hasil.tsunami.wilayah})` : ""}`,
+      `${tsunamiLabel}${hasil.tsunami.wilayah ? ` (${hasil.tsunami.wilayah})` : ""}`,
     );
   }
   if (hasil.gerakanTanah) {
     const sev = groundMovementSeverity(hasil.gerakanTanah.tingkat);
     if (sev >= 2) inDanger = true;
-    bahayaAsal.push(`Kerentanan Gerakan Tanah ${hasil.gerakanTanah.tingkat}`);
+    const tingkat = hasil.gerakanTanah.tingkat.trim();
+    const gmLabel = /^(?:zona\s+)?kerentanan\s+gerakan\s+tanah\b/i.test(tingkat)
+      ? tingkat
+      : `Kerentanan Gerakan Tanah ${tingkat}`;
+    bahayaAsal.push(gmLabel);
   }
   if (hasil.gempa && /tinggi/i.test(hasil.gempa.kelas)) {
-    bahayaAsal.push(`KRB Gempabumi ${hasil.gempa.kelas}`);
+    const kelas = hasil.gempa.kelas.trim();
+    const gempaLabel = /^(?:kawasan\s+rawan\s+bencana|krb)\b/i.test(kelas)
+      ? kelas
+      : `KRB Gempabumi ${kelas}`;
+    bahayaAsal.push(gempaLabel);
   }
 
   return { asalDalamZonaBahaya: inDanger, bahayaAsal };
@@ -265,11 +282,20 @@ function evaluateDestinationSafety(
   if (!hasTsunami) {
     if (originHasil.tsunami) parts.push("Di luar zona tsunami");
   } else {
-    parts.push(`Zona tsunami ${String(ts?.unsur ?? "").trim()}`);
+    const tsRaw = String(ts?.unsur ?? "").trim();
+    const tsLabel = /^(?:zona\s+tsunami|krb\s+tsunami|kawasan\s+rawan\s+bencana\s+tsunami)\b/i.test(
+      tsRaw,
+    )
+      ? tsRaw
+      : `Zona tsunami ${tsRaw}`;
+    parts.push(tsLabel);
   }
 
   if (gmTingkat) {
-    parts.push(`Kerentanan gerakan tanah ${gmTingkat.toLowerCase()}`);
+    const gmLabel = /^(?:zona\s+)?kerentanan\s+gerakan\s+tanah\b/i.test(gmTingkat)
+      ? gmTingkat
+      : `Kerentanan gerakan tanah ${gmTingkat.toLowerCase()}`;
+    parts.push(gmLabel);
   } else {
     parts.push("Di luar zona kerentanan gerakan tanah tinggi");
   }
@@ -835,6 +861,7 @@ function downsampleCoordinates(
 
 async function fetchOsrmRoute(params: {
   osrmBaseUrl: string;
+  osrmFootBaseUrl: string;
   fetchImpl: FetchLike;
   origin: Titik;
   dest: Titik;
@@ -853,74 +880,104 @@ async function fetchOsrmRoute(params: {
   };
 
   const profile = params.mode === "jalan-kaki" ? "foot" : "driving";
-  const url = `${params.osrmBaseUrl}/route/v1/${profile}/${params.origin.lng},${params.origin.lat};${params.dest.lng},${params.dest.lat}?overview=simplified&geometries=geojson`;
+  const candidateBaseUrls =
+    params.mode === "jalan-kaki"
+      ? [params.osrmFootBaseUrl, params.osrmBaseUrl].filter(
+          (u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx,
+        )
+      : [params.osrmBaseUrl];
 
-  try {
-    const res = await params.fetchImpl(url, {
-      method: "GET",
-      redirect: "error",
-      headers: {
-        Accept: "application/json",
-        "User-Agent": OSM_USER_AGENT,
-      },
-      signal: AbortSignal.timeout(OSRM_TIMEOUT_MS),
-    });
-    if (!res.ok) return fallback;
+  for (const baseUrl of candidateBaseUrls) {
+    const url = `${baseUrl}/route/v1/${profile}/${params.origin.lng},${params.origin.lat};${params.dest.lng},${params.dest.lat}?overview=simplified&geometries=geojson`;
 
-    const json = (await res.json()) as {
-      code?: string;
-      routes?: Array<{
-        distance?: number;
-        duration?: number;
-        geometry?: { coordinates?: unknown };
-      }>;
-    };
+    try {
+      const res = await params.fetchImpl(url, {
+        method: "GET",
+        redirect: "error",
+        headers: {
+          Accept: "application/json",
+          "User-Agent": OSM_USER_AGENT,
+        },
+        signal: AbortSignal.timeout(OSRM_TIMEOUT_MS),
+      });
+      if (!res.ok) continue;
 
-    const route = json.routes?.[0];
-    const rawCoords = route?.geometry?.coordinates;
-    if (
-      json.code !== "Ok" ||
-      !route ||
-      !Array.isArray(rawCoords) ||
-      rawCoords.length < 2
-    ) {
-      return fallback;
-    }
+      const json = (await res.json()) as {
+        code?: string;
+        routes?: Array<{
+          distance?: number;
+          duration?: number;
+          geometry?: { coordinates?: unknown };
+        }>;
+      };
 
-    const validCoords: Array<[number, number]> = [];
-    for (const pair of rawCoords) {
+      const route = json.routes?.[0];
+      const rawCoords = route?.geometry?.coordinates;
       if (
-        Array.isArray(pair) &&
-        pair.length >= 2 &&
-        typeof pair[0] === "number" &&
-        typeof pair[1] === "number" &&
-        Number.isFinite(pair[0]) &&
-        Number.isFinite(pair[1])
+        json.code !== "Ok" ||
+        !route ||
+        !Array.isArray(rawCoords) ||
+        rawCoords.length < 2
       ) {
-        validCoords.push([Number(pair[0].toFixed(5)), Number(pair[1].toFixed(5))]);
+        continue;
       }
+
+      const validCoords: Array<[number, number]> = [];
+      for (const pair of rawCoords) {
+        if (
+          Array.isArray(pair) &&
+          pair.length >= 2 &&
+          typeof pair[0] === "number" &&
+          typeof pair[1] === "number" &&
+          Number.isFinite(pair[0]) &&
+          Number.isFinite(pair[1])
+        ) {
+          validCoords.push([Number(pair[0].toFixed(5)), Number(pair[1].toFixed(5))]);
+        }
+      }
+      if (validCoords.length < 2) continue;
+
+      const distanceMeters =
+        typeof route.distance === "number" && Number.isFinite(route.distance)
+          ? route.distance
+          : straightKm * 1000;
+      const jarakKm =
+        typeof route.distance === "number" && Number.isFinite(route.distance)
+          ? Math.max(0, Math.round((route.distance / 1000) * 10) / 10)
+          : straightKm;
+
+      let estimasiMenit: number | null =
+        typeof route.duration === "number" &&
+        Number.isFinite(route.duration) &&
+        route.duration > 0
+          ? Math.max(1, Math.round(route.duration / 60))
+          : null;
+
+      // Sanity guard wajib: tolak ETA jalan kaki bila kecepatan tersirat > 2,2 m/s (> ~8 km/jam)
+      // (mis. fallback ke instance OSRM publik yang hanya melayani profil berkendara).
+      if (
+        params.mode === "jalan-kaki" &&
+        estimasiMenit !== null &&
+        typeof route.duration === "number" &&
+        route.duration > 0 &&
+        distanceMeters / route.duration > MAX_WALKING_SPEED_MPS
+      ) {
+        estimasiMenit = null;
+      }
+
+      return {
+        sumberRouting: "OSRM (OpenStreetMap)",
+        mode: params.mode,
+        jarakKm,
+        estimasiMenit,
+        geometri: downsampleCoordinates(validCoords, MAX_ROUTE_POINTS),
+      };
+    } catch {
+      continue;
     }
-    if (validCoords.length < 2) return fallback;
-
-    const jarakKm =
-      typeof route.distance === "number" && Number.isFinite(route.distance)
-        ? Math.max(0, Math.round((route.distance / 1000) * 10) / 10)
-        : straightKm;
-    const estimasiMenit =
-      typeof route.duration === "number" && Number.isFinite(route.duration)
-        ? Math.max(1, Math.round(route.duration / 60))
-        : null;
-
-    return {
-      sumberRouting: "OSRM (OpenStreetMap)",
-      mode: params.mode,
-      jarakKm,
-      estimasiMenit,
-      geometri: downsampleCoordinates(validCoords, MAX_ROUTE_POINTS),
-    };
-  } catch {
-    return fallback;
   }
+
+  return fallback;
 }
 
 export interface EvakuasiRouteOptions {
@@ -1234,6 +1291,7 @@ export function registerEvakuasiRoutes(
     const ruteUtama: RuteEvakuasi = useExternalNetwork
       ? await fetchOsrmRoute({
           osrmBaseUrl: service.appConfig.osrmBaseUrl,
+          osrmFootBaseUrl: service.appConfig.osrmFootBaseUrl,
           fetchImpl: externalFetch,
           origin,
           dest: tujuanUtama.titik,
