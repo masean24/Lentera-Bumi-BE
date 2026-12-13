@@ -1,5 +1,7 @@
 import type { JenisKabar } from "../types.js";
 
+export const MAX_SUBSCRIPTIONS_PER_DEVICE = 3;
+
 export interface CacheEntry {
   cacheKey: string;
   payloadJson: string;
@@ -136,6 +138,7 @@ export interface StorageRepository {
     patch: UpdatePushSubscriptionInput,
   ): Promise<StoredPushSubscription | null>;
   deleteSubscriptionById(id: string): Promise<boolean>;
+  deleteSubscriptionsByEndpointHash(endpointHash: string): Promise<number>;
   listAllSubscriptions(): Promise<StoredPushSubscription[]>;
   updateSubscriptionLastMessage(
     id: string,

@@ -500,6 +500,9 @@ Seluruh endpoint BMKG ditempatkan di namespace `/api/bmkg/*` (tidak di `/api/gem
 * **`GET /api/bmkg/peringatan-cuaca?kabupaten=&provinsi=`** → `ResponsBmkg<PeringatanCuacaBmkgData>` (cache 5 menit)
   * Sumber: Peringatan Dini Cuaca Ekstrem CAP v1.2 BMKG (`https://www.bmkg.go.id/alerts/nowcast/id`).
   * Bila tidak ada peringatan aktif untuk wilayah tersebut, mengembalikan `200 OK` dengan `peringatan: []`.
+* **`GET /api/bmkg/peringatan-cuaca/peta` (`?provinsi=` opsional)** → `ResponsBmkg<PetaPeringatanCuacaBmkgData>` (cache 5 menit, v0.6.0)
+  * Mengekstrak poligon resmi `<area><polygon>` dari CAP v1.2 BMKG menjadi GeoJSON `Polygon` (`coordinates: [lng, lat][][]`, maks. 25 poligon/peringatan & maks. 64 titik/ring, ring otomatis tertutup) untuk overlay lapisan hujan di Peta Risiko.
+  * Mengembalikan `{ totalAktif: number, peringatan: Array<PeringatanCuacaItem & { poligon: GeoJsonPolygon[] }> }` dengan `meta.sumber = "BMKG"` (terpisah mutlak dari PVMBG).
 * **`GET /api/bmkg/gempa-terkini`** → `ResponsBmkg<GempaTerkiniBmkgData>` (cache 2 menit)
   * Sumber: Data Terbuka Gempabumi BMKG TEWS (`https://www.bmkg.go.id/publik/gempa`).
   * Field: `{ waktu, magnitudo, kedalamanKm, wilayah, potensi, dirasakan: string | null, tautan: string | null }`.
@@ -546,3 +549,5 @@ Service worker juga menilai kesegaran di sisi klien saat offline, memakai `meta.
 | 0.4 | 11 Des 2026 | Frontend memakai `GET /api/statistik` dan `GET /api/gunung-api/{kode}/mawar-abu` (v0.3, §3.8). Tiga endpoint baru: `GET /api/peta/layer`, `GET /api/peta/wms` (legenda), dan `POST /api/evakuasi/titik-aman` (§3.9–3.10). Lima JSON Schema baru. Endpoint lain tidak berubah. |
 | 0.4.1 | 12 Des 2026 | Mendukung Siaga Rumah: peningkatan pencarian tempat umum bernama `POST /api/evakuasi/titik-aman` lewat Photon (Apache-2.0) + Overpass fallback dan verifikasi ketat semua kandidat ke MAGMA; penambahan endpoint aditif `GET /api/darurat/kontak` (nomor BPBD kabupaten/provinsi terverifikasi `.go.id`); pembaruan teks push level gunung ke nama mode Siaga Rumah dengan tautan `/rumah`. |
 | 0.5 | 12 Des 2026 | Opsi 3: tambah `GET /api/bmkg/peringatan-cuaca` (CAP v1.2 BMKG), `GET /api/bmkg/gempa-terkini` (TEWS BMKG) dengan atribusi terpisah `meta.sumber = "BMKG"`, dan `GET /api/feed/kabar.xml` (Atom 1.0, 30 entri terbaru PVMBG). |
+| 0.5.1 | 13 Des 2026 | Audit & hardening: pemisahan Kota vs Kabupaten di `/api/darurat/kontak`, pencegahan tautan `/api/v2/` pada `meta.tautanSumber`, `kamera.diambil` non-null, perbaikan pemulihan `MAGMA_BEARER_TOKEN`, antrean serial Nominatim, dan upgrade `vitest` 5.1.2 (0 CVE pada `npm audit` maupun `--omit=dev`). |
+| 0.6.0 | 13 Des 2026 | Multi-rumah Web Push (melepas `UNIQUE(endpoint_hash)` dengan migrasi idempoten hingga maks. 3 lokasi pantauan per perangkat + pembersihan massal `404/410 Gone`) dan penambahan endpoint aditif `GET /api/bmkg/peringatan-cuaca/peta` berisi poligon GeoJSON resmi `<area><polygon>` CAP v1.2 BMKG. |

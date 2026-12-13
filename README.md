@@ -54,7 +54,7 @@ Warga di sekitar gunung api, zona rawan gerakan tanah, atau daerah rawan gempa m
 | `GET /api/gerakan-tanah`, `/:id` | `GET /api/v2/ground-movement`, `/filter`, `/:id` | Terima `?kabupaten=` nama atau ID; detail cache >= 30 mnt + merge koordinat & ekstraksi kerentanan deterministik |
 | `GET /api/gambar?u=` | Allowlist `MAGMA_IMAGE_HOSTS` (tanpa Bearer token) | Anti-SSRF/XSS, tolak SVG/redirect, maks. 5 MB, timeout 5 dtk, TTL 3 mnt (helicorder/`data-feed`/visual) / 10 mnt (foto lain) |
 | `GET /api/push/kunci-publik` | VAPID server | Kunci publik Web Push standar |
-| `POST/GET/PATCH/DELETE /api/push/langganan` | `my-location` / reverse district + `push_subscriptions` | Bulatkan koordinat **0,05°** sebelum simpan; anti-blind-SSRF host push (incl. `web.push.apple.com`); `Cache-Control: no-store` |
+| `POST/GET/PATCH/DELETE /api/push/langganan` | `my-location` / reverse district + `push_subscriptions` | Bulatkan koordinat **0,05°** sebelum simpan; **maks. 3 lokasi/rumah per perangkat** (`endpoint_hash` non-unik + migrasi otomatis); anti-blind-SSRF host push (incl. `web.push.apple.com`); `Cache-Control: no-store` |
 | **Push Worker** | `/volcano/list/status-date`, `/earthquake-tsunami/latest`, `/ground-movement?page=1`, `/api/public/cap/{feed,vona,ven}` | 4 jenis kabar (`gunung-api`, `gempa`, `abu-vulkanik` R15 0-kuota CAP, `gerakan-tanah` R15), jeda >= 3,5 dtk, auto-slowdown > 4.000/hari |
 
 ### B. Endpoint Aditif `v0.3`
@@ -71,7 +71,7 @@ Warga di sekitar gunung api, zona rawan gerakan tanah, atau daerah rawan gempa m
 | `GET /api/statistik?periode=7` | `/api/v2/geohazard-dashboard/statistics` | Jumlah VAR/VEN/VONA tercatat |
 | `GET /api/kesehatan` | Internal server | Healthcheck layanan (tanpa rahasia/kredensial) |
 
-### C. Endpoint Aditif `v0.4–v0.5` (Peta WMS `pmbgi:*`, Jalur Titik Aman, Kontak BPBD, Data Terbuka BMKG & Feed Atom 1.0)
+### C. Endpoint Aditif `v0.4–v0.6` (Peta WMS `pmbgi:*`, Jalur Titik Aman, Kontak BPBD, Data Terbuka BMKG + Poligon CAP & Feed Atom 1.0)
 
 | Endpoint Backend | Sumber Resmi / Layanan Open Source | Ringkasan & Kebijakan |
 | :--- | :--- | :--- |
@@ -80,6 +80,7 @@ Warga di sekitar gunung api, zona rawan gerakan tanah, atau daerah rawan gempa m
 | `POST /api/evakuasi/titik-aman` | `/api/public/geohazard/my-location`, `/v2/volcano/vona/filter`, OSM Nominatim + Photon/Overpass + OSRM (`BSD-2-Clause`, seluruhnya self-hostable) | **Nol cache & nol log koordinat** (`Cache-Control: no-store`); hitung sektor aman menjauhi puncak/pantai & menghindari arah abu VONA aktif, temukan tempat umum bernama via OSM Nominatim (patuh `<= 1 req/dtk`) + cadangan Photon/Overpass, verifikasi seluruh kandidat secara berurutan ke `my-location` MAGMA (hanya kandidat terverifikasi aman yang dikembalikan), rute OSRM + fallback `garis-kompas`, serta disclaimer bukan jalur resmi BPBD/BNPB |
 | `GET /api/darurat/kontak` | Direktori resmi BPBD (`.go.id`) & layanan darurat nasional (`112/117/115/119`) | Nomor BPBD kabupaten & provinsi terverifikasi berdasarkan `?kodeKabupaten=` (4/6 digit BPS sesuai MAGMA), `?kabupaten=`, atau `?provinsi=`; tanpa koordinat & `0` kuota MAGMA |
 | `GET /api/bmkg/peringatan-cuaca` | Data Terbuka BMKG Nowcast CAP v1.2 (`bmkg.go.id/alerts/nowcast/id`, *public domain*) | Peringatan dini cuaca aktif berbasis nama kabupaten/provinsi (nol koordinat, cache 5 mnt, `meta.sumber = "BMKG"`, `tautan` khusus `https://*.bmkg.go.id`) |
+| `GET /api/bmkg/peringatan-cuaca/peta` | Poligon resmi `<area><polygon>` CAP v1.2 BMKG (berbagi cache 5 mnt) | Poligon GeoJSON wilayah peringatan cuaca ekstrem aktif se-Indonesia (`?provinsi=` opsional) untuk lapisan hujan di Peta Risiko (`meta.sumber = "BMKG"` terpisah) |
 | `GET /api/bmkg/gempa-terkini` | Data Terbuka BMKG TEWS (`https://www.bmkg.go.id/publik/gempa`) | Gempa terkini BMKG apa adanya (cache 2 mnt, `meta.sumber = "BMKG"`, nol interpretasi tambahan) |
 | `GET /api/feed/kabar.xml` | Cache status gunung api & laporan khusus MAGMA (`0` kuota tambahan) | Feed terbuka **Atom 1.0** (`application/atom+xml; charset=utf-8`, cache 5 mnt, maks. 30 entri terbaru + atribusi & disclaimer resmi) |
 
@@ -147,7 +148,7 @@ Templat reverse proxy HTTPS tersedia di [`Caddyfile`](Caddyfile).
 ```bash
 npm run typecheck      # Pengecekan tipe TypeScript ketat (exit 0)
 npm run build          # Kompilasi produksi ke dist/ (exit 0)
-npm test               # Vitest: 8 suite, 34 skenario (100% 18 JSON Schema v0.2.1 + 3 JSON Schema v0.4 Ajv2020, v0.3, v0.5 BMKG & Atom feed, kontak BPBD, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge)
+npm test               # Vitest: 8 suite, 36 skenario (100% 18 JSON Schema v0.2.1 + 3 JSON Schema v0.4 Ajv2020, v0.3, v0.5–v0.6 BMKG + poligon CAP & Atom feed, multi-rumah push maks. 3/perangkat, kontak BPBD, 15 quirk, 15 kontrol keamanan, Push Worker, NDA purge)
 npm audit              # Audit seluruh dependensi (prod + dev): found 0 vulnerabilities
 npm audit --omit=dev   # Audit dependensi produksi: found 0 vulnerabilities (0 High/Critical)
 ```

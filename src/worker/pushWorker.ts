@@ -488,7 +488,7 @@ export class PushWorker {
           ringkas: `Status resmi ${e.ringkas.level.teks}. Mode ${modeNama} aktif ${formatWilayahRumahPush(sub.kabupaten)}`,
           jamTerbit,
           tautan: "/rumah",
-          tag: `level-${e.ringkas.kode ?? key}-${currLevel}`,
+          tag: `level-${e.ringkas.kode ?? key}-${currLevel}-${sub.id.slice(0, 6)}`,
           waktuSumber,
         }),
       );
@@ -631,8 +631,10 @@ export class PushWorker {
     let sent = 0;
     let deleted = 0;
     const nowIso = toWibIso();
+    const deadEndpointHashes = new Set<string>();
 
     for (const sub of targets) {
+      if (deadEndpointHashes.has(sub.endpointHash)) continue;
       const msg = typeof msgOrBuilder === "function" ? msgOrBuilder(sub) : msgOrBuilder;
       const dedupKey = `${sub.id}:${msg.tag}`;
       if (sentSet.has(dedupKey)) continue;
@@ -654,8 +656,9 @@ export class PushWorker {
             ? (err as { statusCode: number }).statusCode
             : 0;
         if (statusCode === 404 || statusCode === 410) {
-          await repo.deleteSubscriptionById(sub.id);
-          deleted += 1;
+          deadEndpointHashes.add(sub.endpointHash);
+          const removed = await repo.deleteSubscriptionsByEndpointHash(sub.endpointHash);
+          deleted += removed;
         } else {
           this.logger.warn(
             { err: createRedactedErrorSummary(err), statusCode },

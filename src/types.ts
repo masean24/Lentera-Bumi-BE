@@ -533,6 +533,15 @@ export interface PeringatanCuacaBmkgData {
   peringatan: PeringatanCuacaItem[];
 }
 
+export interface PetaPeringatanCuacaBmkgItem extends PeringatanCuacaItem {
+  poligon: GeoJsonPolygon[];
+}
+
+export interface PetaPeringatanCuacaBmkgData {
+  totalAktif: number;
+  peringatan: PetaPeringatanCuacaBmkgItem[];
+}
+
 export interface GempaTerkiniBmkgData {
   waktu: string;
   magnitudo: number;

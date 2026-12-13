@@ -140,4 +140,128 @@ describe("PushWorker — 4 Jenis Kabar (incl. R15 CAP publik), Deduplikasi, 410 
     await worker.runCapCycleOnce();
     expect(sentPayloads.length).toBe(countBefore);
   });
+
+  it("v0.6.0: 1 perangkat dapat memantau maks. 3 rumah berbeda, idempoten di lokasi sama, tolak lokasi ke-4, dan hapus seluruh rumah saat 410 Gone", async () => {
+    const ctx = await createTestApp();
+    cleanups.push(async () => {
+      await ctx.app.close();
+      await ctx.repo.close();
+    });
+
+    const deviceSub = {
+      endpoint: "https://fcm.googleapis.com/fcm/send/multi-home-device-xyz",
+      keys: { p256dh: "p256dh-mh", auth: "auth-mh" },
+    };
+
+    // Rumah 1: Kec. Cangkringan (340409)
+    const r1 = await ctx.app.inject({
+      method: "POST",
+      url: "/api/push/langganan",
+      payload: {
+        langgananPush: deviceSub,
+        lokasi: { jenis: "kecamatan", idKecamatan: "340409" },
+        jenis: ["gunung-api"],
+      },
+    });
+    expect(r1.statusCode).toBe(201);
+    const id1 = r1.json().data.id;
+
+    // Rumah 2: Kec. Pakem (340408) -> UUID baru (201)
+    const r2 = await ctx.app.inject({
+      method: "POST",
+      url: "/api/push/langganan",
+      payload: {
+        langgananPush: deviceSub,
+        lokasi: { jenis: "kecamatan", idKecamatan: "340408" },
+        jenis: ["gunung-api", "gerakan-tanah"],
+      },
+    });
+    expect(r2.statusCode).toBe(201);
+    const id2 = r2.json().data.id;
+    expect(id2).not.toBe(id1);
+
+    // Rumah 3: Kec. Pronojiwo (350817) -> UUID baru (201)
+    const r3 = await ctx.app.inject({
+      method: "POST",
+      url: "/api/push/langganan",
+      payload: {
+        langgananPush: deviceSub,
+        lokasi: { jenis: "kecamatan", idKecamatan: "350817" },
+        jenis: ["gunung-api"],
+      },
+    });
+    expect(r3.statusCode).toBe(201);
+    const id3 = r3.json().data.id;
+    expect(new Set([id1, id2, id3]).size).toBe(3);
+
+    // Daftar ulang lokasi Rumah 1 yang sama -> idempoten update (200, ID sama)
+    const r1Again = await ctx.app.inject({
+      method: "POST",
+      url: "/api/push/langganan",
+      payload: {
+        langgananPush: deviceSub,
+        lokasi: { jenis: "kecamatan", idKecamatan: "340409" },
+        jenis: ["gunung-api", "abu-vulkanik"],
+      },
+    });
+    expect(r1Again.statusCode).toBe(200);
+    expect(r1Again.json().data.id).toBe(id1);
+    expect(r1Again.json().data.jenis).toEqual(["gunung-api", "abu-vulkanik"]);
+
+    // Rumah ke-4 di lokasi berbeda -> ditolak 400 (batas maks. 3 rumah per perangkat)
+    const r4 = await ctx.app.inject({
+      method: "POST",
+      url: "/api/push/langganan",
+      payload: {
+        langgananPush: deviceSub,
+        lokasi: { jenis: "kecamatan", idKecamatan: "340410" },
+        jenis: ["gunung-api"],
+      },
+    });
+    expect(r4.statusCode).toBe(400);
+    validator.assertMatches("respons-gagal.schema.json", r4.json());
+
+    // Hapus Rumah 2 -> Rumah 1 & 3 tetap aktif, lalu Rumah 4 kini bisa didaftarkan
+    const del2 = await ctx.app.inject({
+      method: "DELETE",
+      url: `/api/push/langganan/${id2}`,
+    });
+    expect(del2.statusCode).toBe(204);
+    expect(await ctx.repo.getSubscriptionById(id1)).not.toBeNull();
+    expect(await ctx.repo.getSubscriptionById(id3)).not.toBeNull();
+
+    const r4Ok = await ctx.app.inject({
+      method: "POST",
+      url: "/api/push/langganan",
+      payload: {
+        langgananPush: deviceSub,
+        lokasi: { jenis: "kecamatan", idKecamatan: "340410" },
+        jenis: ["gunung-api"],
+      },
+    });
+    expect(r4Ok.statusCode).toBe(201);
+
+    // Saat perangkat mengembalikan 410 Gone, seluruh 3 langganan perangkat itu ikut dibersihkan sekaligus
+    await ctx.repo.setWorkerState("snapshot:volcano_levels", {
+      merapi: 2,
+      "lewotobi laki laki": 4,
+      semeru: 3,
+      "anak krakatau": 2,
+      agung: 1,
+    });
+    const worker = new PushWorker({
+      config: ctx.service.appConfig,
+      service: ctx.service,
+      logger: ctx.app.log,
+      interCallDelayMs: 0,
+      sendPush: async () => {
+        const err = new Error("Gone") as Error & { statusCode: number };
+        err.statusCode = 410;
+        throw err;
+      },
+    });
+    const metrics = await worker.runAuthCycleOnce();
+    expect(metrics.subscriptionsDeleted).toBe(3);
+    expect((await ctx.repo.listAllSubscriptions()).length).toBe(0);
+  });
 });

@@ -4,15 +4,16 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Pool, type PoolConfig } from "pg";
 import type { DatabaseSslMode } from "../config.js";
-import type { JenisKabar } from "../types.js";
-import type {
-  AuthTokenRecord,
-  CacheEntry,
-  NdaPurgeSummary,
-  StorageRepository,
-  StoredPushSubscription,
-  UpdatePushSubscriptionInput,
-  UpsertPushSubscriptionInput,
+import { AppError, type JenisKabar } from "../types.js";
+import {
+  MAX_SUBSCRIPTIONS_PER_DEVICE,
+  type AuthTokenRecord,
+  type CacheEntry,
+  type NdaPurgeSummary,
+  type StorageRepository,
+  type StoredPushSubscription,
+  type UpdatePushSubscriptionInput,
+  type UpsertPushSubscriptionInput,
 } from "./repository.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -344,74 +345,137 @@ export class PostgresRepository implements StorageRepository {
   public async upsertSubscription(
     input: UpsertPushSubscriptionInput,
   ): Promise<{ record: StoredPushSubscription; created: boolean }> {
-    const existing = await this.pool.query(
-      `SELECT id FROM push_subscriptions WHERE endpoint_hash = $1`,
-      [input.endpointHash],
-    );
-    const created = existing.rows.length === 0;
-    const effectiveId = created ? input.id : String(existing.rows[0]!.id);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const existingRes = await client.query(
+        `SELECT * FROM push_subscriptions
+         WHERE endpoint_hash = $1
+         ORDER BY dibuat ASC
+         FOR UPDATE`,
+        [input.endpointHash],
+      );
+      const existingRows = existingRes.rows.map((r) =>
+        mapPushRow(r as Record<string, unknown>),
+      );
 
-    const res = await this.pool.query(
-      `INSERT INTO push_subscriptions (
-         id, endpoint_hash, endpoint, p256dh, auth_key,
-         lokasi_jenis, lat_rounded, lng_rounded, id_kecamatan, kabupaten, provinsi,
-         wilayah, ringkasan_zona, krb_volcano_code, krb_volcano_name, krb_tingkat,
-         in_tsunami_zone, jenis_json, menerima_gempa, dibuat, last_active_at
-       ) VALUES (
-         $1, $2, $3, $4, $5,
-         $6, $7, $8, $9, $10, $11,
-         $12, $13, $14, $15, $16,
-         $17, $18, $19, $20, $21
-       )
-       ON CONFLICT (endpoint_hash) DO UPDATE SET
-         endpoint = EXCLUDED.endpoint,
-         p256dh = EXCLUDED.p256dh,
-         auth_key = EXCLUDED.auth_key,
-         lokasi_jenis = EXCLUDED.lokasi_jenis,
-         lat_rounded = EXCLUDED.lat_rounded,
-         lng_rounded = EXCLUDED.lng_rounded,
-         id_kecamatan = EXCLUDED.id_kecamatan,
-         kabupaten = EXCLUDED.kabupaten,
-         provinsi = EXCLUDED.provinsi,
-         wilayah = EXCLUDED.wilayah,
-         ringkasan_zona = EXCLUDED.ringkasan_zona,
-         krb_volcano_code = EXCLUDED.krb_volcano_code,
-         krb_volcano_name = EXCLUDED.krb_volcano_name,
-         krb_tingkat = EXCLUDED.krb_tingkat,
-         in_tsunami_zone = EXCLUDED.in_tsunami_zone,
-         jenis_json = EXCLUDED.jenis_json,
-         menerima_gempa = EXCLUDED.menerima_gempa,
-         last_active_at = EXCLUDED.last_active_at
-       RETURNING *`,
-      [
-        effectiveId,
-        input.endpointHash,
-        input.endpoint,
-        input.p256dh,
-        input.authKey,
-        input.lokasiJenis,
-        input.latRounded,
-        input.lngRounded,
-        input.idKecamatan,
-        input.kabupaten,
-        input.provinsi,
-        input.wilayah,
-        input.ringkasanZona,
-        input.krbVolcanoCode,
-        input.krbVolcanoName,
-        input.krbTingkat,
-        input.inTsunamiZone,
-        JSON.stringify(input.jenis),
-        input.menerimaGempa,
-        input.nowIso,
-        input.nowIso,
-      ],
-    );
+      const sameLocation = existingRows.find((r) =>
+        input.lokasiJenis === "kecamatan"
+          ? r.lokasiJenis === "kecamatan" && r.idKecamatan === input.idKecamatan
+          : r.lokasiJenis === "titik" &&
+            r.latRounded === input.latRounded &&
+            r.lngRounded === input.lngRounded,
+      );
 
-    return {
-      record: mapPushRow(res.rows[0] as Record<string, unknown>),
-      created,
-    };
+      if (sameLocation) {
+        const upd = await client.query(
+          `UPDATE push_subscriptions SET
+             endpoint = $1,
+             p256dh = $2,
+             auth_key = $3,
+             lokasi_jenis = $4,
+             lat_rounded = $5,
+             lng_rounded = $6,
+             id_kecamatan = $7,
+             kabupaten = $8,
+             provinsi = $9,
+             wilayah = $10,
+             ringkasan_zona = $11,
+             krb_volcano_code = $12,
+             krb_volcano_name = $13,
+             krb_tingkat = $14,
+             in_tsunami_zone = $15,
+             jenis_json = $16,
+             menerima_gempa = $17,
+             last_active_at = $18
+           WHERE id = $19
+           RETURNING *`,
+          [
+            input.endpoint,
+            input.p256dh,
+            input.authKey,
+            input.lokasiJenis,
+            input.latRounded,
+            input.lngRounded,
+            input.idKecamatan,
+            input.kabupaten,
+            input.provinsi,
+            input.wilayah,
+            input.ringkasanZona,
+            input.krbVolcanoCode,
+            input.krbVolcanoName,
+            input.krbTingkat,
+            input.inTsunamiZone,
+            JSON.stringify(input.jenis),
+            input.menerimaGempa,
+            input.nowIso,
+            sameLocation.id,
+          ],
+        );
+        await client.query("COMMIT");
+        return {
+          record: mapPushRow(upd.rows[0] as Record<string, unknown>),
+          created: false,
+        };
+      }
+
+      if (existingRows.length >= MAX_SUBSCRIPTIONS_PER_DEVICE) {
+        await client.query("ROLLBACK");
+        throw new AppError(
+          400,
+          "MASUKAN_TIDAK_SAH",
+          `Maksimal ${MAX_SUBSCRIPTIONS_PER_DEVICE} lokasi pantauan per perangkat. Hapus salah satu lokasi terlebih dahulu.`,
+        );
+      }
+
+      const ins = await client.query(
+        `INSERT INTO push_subscriptions (
+           id, endpoint_hash, endpoint, p256dh, auth_key,
+           lokasi_jenis, lat_rounded, lng_rounded, id_kecamatan, kabupaten, provinsi,
+           wilayah, ringkasan_zona, krb_volcano_code, krb_volcano_name, krb_tingkat,
+           in_tsunami_zone, jenis_json, menerima_gempa, dibuat, last_active_at
+         ) VALUES (
+           $1, $2, $3, $4, $5,
+           $6, $7, $8, $9, $10, $11,
+           $12, $13, $14, $15, $16,
+           $17, $18, $19, $20, $21
+         )
+         RETURNING *`,
+        [
+          input.id,
+          input.endpointHash,
+          input.endpoint,
+          input.p256dh,
+          input.authKey,
+          input.lokasiJenis,
+          input.latRounded,
+          input.lngRounded,
+          input.idKecamatan,
+          input.kabupaten,
+          input.provinsi,
+          input.wilayah,
+          input.ringkasanZona,
+          input.krbVolcanoCode,
+          input.krbVolcanoName,
+          input.krbTingkat,
+          input.inTsunamiZone,
+          JSON.stringify(input.jenis),
+          input.menerimaGempa,
+          input.nowIso,
+          input.nowIso,
+        ],
+      );
+      await client.query("COMMIT");
+      return {
+        record: mapPushRow(ins.rows[0] as Record<string, unknown>),
+        created: true,
+      };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   public async getSubscriptionById(id: string): Promise<StoredPushSubscription | null> {
@@ -486,6 +550,14 @@ export class PostgresRepository implements StorageRepository {
       [id],
     );
     return (res.rowCount ?? 0) > 0;
+  }
+
+  public async deleteSubscriptionsByEndpointHash(endpointHash: string): Promise<number> {
+    const res = await this.pool.query(
+      `DELETE FROM push_subscriptions WHERE endpoint_hash = $1`,
+      [endpointHash],
+    );
+    return res.rowCount ?? 0;
   }
 
   public async listAllSubscriptions(): Promise<StoredPushSubscription[]> {

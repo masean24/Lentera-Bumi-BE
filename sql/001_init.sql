@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
 
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   id TEXT PRIMARY KEY,
-  endpoint_hash TEXT UNIQUE NOT NULL,
+  endpoint_hash TEXT NOT NULL,
   endpoint TEXT NOT NULL,
   p256dh TEXT NOT NULL,
   auth_key TEXT NOT NULL,
@@ -56,6 +56,12 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   kabar_terakhir_waktu TIMESTAMPTZ NULL
 );
 
+-- Migrasi idempoten v0.6.0: lepas UNIQUE endpoint_hash agar 1 perangkat dapat memantau maks. 3 rumah
+ALTER TABLE push_subscriptions
+  DROP CONSTRAINT IF EXISTS push_subscriptions_endpoint_hash_key;
+
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_endpoint_hash
+  ON push_subscriptions (endpoint_hash);
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_last_active
   ON push_subscriptions (last_active_at);
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_krb_code

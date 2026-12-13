@@ -232,4 +232,123 @@ describe("Kontrak v0.5 — Data Terbuka BMKG (CAP & TEWS) & Open Atom 1.0 Feed",
       expect(Number.isNaN(Date.parse(String(e.updated ?? "")))).toBe(false);
     }
   });
+
+  it("v0.6.0: GET /api/bmkg/peringatan-cuaca/peta mengekstrak poligon GeoJSON CAP BMKG (<area><polygon>) dengan atribusi terpisah 'BMKG'", async () => {
+    const mockRss = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <lastBuildDate>Sun, 13 Dec 2026 11:00:00 +0000</lastBuildDate>
+    <item>
+      <title>Hujan Lebat disertai Petir di DI Yogyakarta</title>
+      <link>https://www.bmkg.go.id/alerts/nowcast/id/DIY999_alert.xml</link>
+      <description>Hujan lebat di Sleman.</description>
+      <guid>cap-diy-999</guid>
+      <pubDate>Sun, 13 Dec 2026 18:00:00 +0700</pubDate>
+    </item>
+    <item>
+      <title>Hujan Lebat di Riau</title>
+      <link>https://www.bmkg.go.id/alerts/nowcast/id/RIA999_alert.xml</link>
+      <description>Hujan lebat di Riau.</description>
+      <guid>cap-ria-999</guid>
+      <pubDate>Sun, 13 Dec 2026 18:05:00 +0700</pubDate>
+    </item>
+  </channel>
+</rss>`;
+
+    const mockCapDiy = `<?xml version="1.0" encoding="UTF-8"?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>cap-diy-999</identifier>
+  <sent>2026-12-13T18:00:00+07:00</sent>
+  <info>
+    <language>id</language>
+    <event>Hujan Lebat dan Petir</event>
+    <severity>Severe</severity>
+    <effective>2026-12-13T18:00:00+07:00</effective>
+    <expires>2099-12-31T23:59:00+07:00</expires>
+    <headline>Hujan Lebat disertai Petir di DI Yogyakarta</headline>
+    <description>Hujan lebat di Sleman dan Bantul.</description>
+    <web>https://nowcasting.bmkg.go.id/infografis/DIY/alert.jpg</web>
+    <area>
+      <areaDesc>DI Yogyakarta</areaDesc>
+      <polygon>-7.600,110.300 -7.600,110.500 -7.800,110.500 -7.800,110.300 -7.600,110.300</polygon>
+    </area>
+  </info>
+</alert>`;
+
+    const mockCapRiau = `<?xml version="1.0" encoding="UTF-8"?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>cap-ria-999</identifier>
+  <sent>2026-12-13T18:05:00+07:00</sent>
+  <info>
+    <language>id</language>
+    <event>Hujan Lebat</event>
+    <severity>Moderate</severity>
+    <effective>2026-12-13T18:05:00+07:00</effective>
+    <expires>2099-12-31T23:59:00+07:00</expires>
+    <headline>Hujan Lebat di Riau</headline>
+    <description>Hujan lebat di sebagian wilayah Riau.</description>
+    <area>
+      <areaDesc>Riau</areaDesc>
+      <polygon>-0.486,102.600 -0.515,102.510 -0.449,102.512 -0.486,102.600</polygon>
+      <polygon>0.100,101.200 0.200,101.300 0.150,101.400</polygon>
+    </area>
+  </info>
+</alert>`;
+
+    const ctx = await createTestApp({
+      bmkgFetchImpl: async (input) => {
+        const u = String(input);
+        if (u.includes("DIY999_alert.xml")) return new Response(mockCapDiy, { status: 200 });
+        if (u.includes("RIA999_alert.xml")) return new Response(mockCapRiau, { status: 200 });
+        return new Response(mockRss, { status: 200 });
+      },
+    });
+    cleanups.push(async () => {
+      await ctx.app.close();
+      await ctx.repo.close();
+    });
+
+    // 1. Seluruh poligon aktif se-Indonesia
+    const resAll = await ctx.app.inject({
+      method: "GET",
+      url: "/api/bmkg/peringatan-cuaca/peta",
+    });
+    expect(resAll.statusCode).toBe(200);
+    const bodyAll = resAll.json();
+    expect(bodyAll.meta.sumber).toBe("BMKG");
+    expect(bodyAll.data.totalAktif).toBe(2);
+    expect(bodyAll.data.peringatan.length).toBe(2);
+
+    const diy = bodyAll.data.peringatan.find((p: { id: string }) => p.id === "cap-diy-999");
+    expect(diy.poligon.length).toBe(1);
+    expect(diy.poligon[0].type).toBe("Polygon");
+    // GeoJSON urutan [lng, lat] dan ring tertutup!
+    expect(diy.poligon[0].coordinates[0][0]).toEqual([110.3, -7.6]);
+    expect(diy.poligon[0].coordinates[0][0]).toEqual(
+      diy.poligon[0].coordinates[0][diy.poligon[0].coordinates[0].length - 1],
+    );
+
+    const riau = bodyAll.data.peringatan.find((p: { id: string }) => p.id === "cap-ria-999");
+    expect(riau.poligon.length).toBe(2);
+    // Poligon kedua yang belum tertutup di XML harus otomatis ditutup!
+    const ring2 = riau.poligon[1].coordinates[0];
+    expect(ring2[0]).toEqual(ring2[ring2.length - 1]);
+
+    // 2. Filter opsional ?provinsi=DIY (pakai alias provinsi, 0 fetch baru)
+    const resDiy = await ctx.app.inject({
+      method: "GET",
+      url: "/api/bmkg/peringatan-cuaca/peta?provinsi=DIY",
+    });
+    expect(resDiy.statusCode).toBe(200);
+    expect(resDiy.json().data.totalAktif).toBe(1);
+    expect(resDiy.json().data.peringatan[0].id).toBe("cap-diy-999");
+
+    // 3. Parameter query asing ditolak 400
+    const resBad = await ctx.app.inject({
+      method: "GET",
+      url: "/api/bmkg/peringatan-cuaca/peta?lat=-7.5",
+    });
+    expect(resBad.statusCode).toBe(400);
+    v02Validator.assertMatches("respons-gagal.schema.json", resBad.json());
+  });
 });

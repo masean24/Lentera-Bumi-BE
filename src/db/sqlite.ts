@@ -2,15 +2,16 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { JenisKabar } from "../types.js";
-import type {
-  AuthTokenRecord,
-  CacheEntry,
-  NdaPurgeSummary,
-  StorageRepository,
-  StoredPushSubscription,
-  UpdatePushSubscriptionInput,
-  UpsertPushSubscriptionInput,
+import { AppError, type JenisKabar } from "../types.js";
+import {
+  MAX_SUBSCRIPTIONS_PER_DEVICE,
+  type AuthTokenRecord,
+  type CacheEntry,
+  type NdaPurgeSummary,
+  type StorageRepository,
+  type StoredPushSubscription,
+  type UpdatePushSubscriptionInput,
+  type UpsertPushSubscriptionInput,
 } from "./repository.js";
 
 function sleep(ms: number): Promise<void> {
@@ -42,7 +43,7 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
 
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   id TEXT PRIMARY KEY,
-  endpoint_hash TEXT UNIQUE NOT NULL,
+  endpoint_hash TEXT NOT NULL,
   endpoint TEXT NOT NULL,
   p256dh TEXT NOT NULL,
   auth_key TEXT NOT NULL,
@@ -65,6 +66,7 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   kabar_terakhir_judul TEXT NULL,
   kabar_terakhir_waktu TEXT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_endpoint_hash ON push_subscriptions (endpoint_hash);
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_last_active ON push_subscriptions (last_active_at);
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_krb_code ON push_subscriptions (krb_volcano_code);
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_kabupaten ON push_subscriptions (kabupaten);
@@ -145,6 +147,26 @@ export class SqliteRepository implements StorageRepository {
     }
     this.db.exec("PRAGMA busy_timeout = 5000;");
     this.db.exec(SQLITE_SCHEMA);
+
+    // Migrasi idempoten v0.6.0 untuk berkas SQLite lokal lama yang masih memiliki UNIQUE(endpoint_hash)
+    const tableInfo = this.db
+      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'push_subscriptions'`)
+      .get() as { sql?: string } | undefined;
+    if (tableInfo?.sql && /endpoint_hash\s+TEXT\s+UNIQUE/i.test(tableInfo.sql)) {
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        this.db.exec("ALTER TABLE push_subscriptions RENAME TO push_subscriptions_v5_legacy;");
+        this.db.exec(SQLITE_SCHEMA);
+        this.db.exec(
+          `INSERT INTO push_subscriptions SELECT * FROM push_subscriptions_v5_legacy;`,
+        );
+        this.db.exec("DROP TABLE push_subscriptions_v5_legacy;");
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+    }
   }
 
   public async close(): Promise<void> {
@@ -318,12 +340,78 @@ export class SqliteRepository implements StorageRepository {
     input: UpsertPushSubscriptionInput,
   ): Promise<{ record: StoredPushSubscription; created: boolean }> {
     const db = this.getDb();
-    const existing = db
-      .prepare(`SELECT id FROM push_subscriptions WHERE endpoint_hash = ?`)
-      .get(input.endpointHash) as { id?: string } | undefined;
+    const existingRows = (
+      db
+        .prepare(
+          `SELECT * FROM push_subscriptions WHERE endpoint_hash = ? ORDER BY dibuat ASC`,
+        )
+        .all(input.endpointHash) as Array<Record<string, unknown>>
+    ).map(mapPushRow);
 
-    const created = !existing?.id;
-    const effectiveId = created ? input.id : existing.id!;
+    const sameLocation = existingRows.find((r) =>
+      input.lokasiJenis === "kecamatan"
+        ? r.lokasiJenis === "kecamatan" && r.idKecamatan === input.idKecamatan
+        : r.lokasiJenis === "titik" &&
+          r.latRounded === input.latRounded &&
+          r.lngRounded === input.lngRounded,
+    );
+
+    if (sameLocation) {
+      db.prepare(
+        `UPDATE push_subscriptions SET
+           endpoint = ?,
+           p256dh = ?,
+           auth_key = ?,
+           lokasi_jenis = ?,
+           lat_rounded = ?,
+           lng_rounded = ?,
+           id_kecamatan = ?,
+           kabupaten = ?,
+           provinsi = ?,
+           wilayah = ?,
+           ringkasan_zona = ?,
+           krb_volcano_code = ?,
+           krb_volcano_name = ?,
+           krb_tingkat = ?,
+           in_tsunami_zone = ?,
+           jenis_json = ?,
+           menerima_gempa = ?,
+           last_active_at = ?
+         WHERE id = ?`,
+      ).run(
+        input.endpoint,
+        input.p256dh,
+        input.authKey,
+        input.lokasiJenis,
+        input.latRounded,
+        input.lngRounded,
+        input.idKecamatan,
+        input.kabupaten,
+        input.provinsi,
+        input.wilayah,
+        input.ringkasanZona,
+        input.krbVolcanoCode,
+        input.krbVolcanoName,
+        input.krbTingkat,
+        input.inTsunamiZone ? 1 : 0,
+        JSON.stringify(input.jenis),
+        input.menerimaGempa ? 1 : 0,
+        input.nowIso,
+        sameLocation.id,
+      );
+      const row = db
+        .prepare(`SELECT * FROM push_subscriptions WHERE id = ?`)
+        .get(sameLocation.id) as Record<string, unknown>;
+      return { record: mapPushRow(row), created: false };
+    }
+
+    if (existingRows.length >= MAX_SUBSCRIPTIONS_PER_DEVICE) {
+      throw new AppError(
+        400,
+        "MASUKAN_TIDAK_SAH",
+        `Maksimal ${MAX_SUBSCRIPTIONS_PER_DEVICE} lokasi pantauan per perangkat. Hapus salah satu lokasi terlebih dahulu.`,
+      );
+    }
 
     db.prepare(
       `INSERT INTO push_subscriptions (
@@ -331,28 +419,9 @@ export class SqliteRepository implements StorageRepository {
          lokasi_jenis, lat_rounded, lng_rounded, id_kecamatan, kabupaten, provinsi,
          wilayah, ringkasan_zona, krb_volcano_code, krb_volcano_name, krb_tingkat,
          in_tsunami_zone, jenis_json, menerima_gempa, dibuat, last_active_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(endpoint_hash) DO UPDATE SET
-         endpoint = excluded.endpoint,
-         p256dh = excluded.p256dh,
-         auth_key = excluded.auth_key,
-         lokasi_jenis = excluded.lokasi_jenis,
-         lat_rounded = excluded.lat_rounded,
-         lng_rounded = excluded.lng_rounded,
-         id_kecamatan = excluded.id_kecamatan,
-         kabupaten = excluded.kabupaten,
-         provinsi = excluded.provinsi,
-         wilayah = excluded.wilayah,
-         ringkasan_zona = excluded.ringkasan_zona,
-         krb_volcano_code = excluded.krb_volcano_code,
-         krb_volcano_name = excluded.krb_volcano_name,
-         krb_tingkat = excluded.krb_tingkat,
-         in_tsunami_zone = excluded.in_tsunami_zone,
-         jenis_json = excluded.jenis_json,
-         menerima_gempa = excluded.menerima_gempa,
-         last_active_at = excluded.last_active_at`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
-      effectiveId,
+      input.id,
       input.endpointHash,
       input.endpoint,
       input.p256dh,
@@ -377,8 +446,8 @@ export class SqliteRepository implements StorageRepository {
 
     const row = db
       .prepare(`SELECT * FROM push_subscriptions WHERE id = ?`)
-      .get(effectiveId) as Record<string, unknown>;
-    return { record: mapPushRow(row), created };
+      .get(input.id) as Record<string, unknown>;
+    return { record: mapPushRow(row), created: true };
   }
 
   public async getSubscriptionById(id: string): Promise<StoredPushSubscription | null> {
@@ -455,6 +524,14 @@ export class SqliteRepository implements StorageRepository {
       .prepare(`DELETE FROM push_subscriptions WHERE id = ?`)
       .run(id);
     return Number(info.changes ?? 0) > 0;
+  }
+
+  public async deleteSubscriptionsByEndpointHash(endpointHash: string): Promise<number> {
+    const db = this.getDb();
+    const info = db
+      .prepare(`DELETE FROM push_subscriptions WHERE endpoint_hash = ?`)
+      .run(endpointHash);
+    return Number(info.changes ?? 0);
   }
 
   public async listAllSubscriptions(): Promise<StoredPushSubscription[]> {

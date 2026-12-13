@@ -8,22 +8,29 @@ import {
   AppError,
   SUMBER_BMKG,
   type GempaTerkiniBmkgData,
+  type GeoJsonPolygon,
   type MetaBmkg,
   type PeringatanCuacaBmkgData,
   type PeringatanCuacaItem,
+  type PetaPeringatanCuacaBmkgData,
+  type PetaPeringatanCuacaBmkgItem,
   type ResponsBmkg,
   type TingkatCapBmkg,
 } from "../types.js";
 
-const BMKG_USER_AGENT = "LenteraBumi/0.5.1 (+https://lenterabumi.web.id)";
+const BMKG_USER_AGENT = "LenteraBumi/0.6.0 (+https://lenterabumi.web.id)";
 const BMKG_TIMEOUT_MS = 8_000;
 const MAX_BMKG_MEM_CACHE = 200;
 const NOWCAST_RSS_TTL_MS = 5 * 60 * 1000; // 5 menit (sopan terhadap batas 60 req/menit BMKG)
 const NOWCAST_DETAIL_TTL_MS = 5 * 60 * 1000;
+const NOWCAST_MAP_TTL_MS = 5 * 60 * 1000;
 const NOWCAST_STALE_MS = 15 * 60 * 1000;
 const AUTOGEMPA_TTL_MS = 2 * 60 * 1000; // 2 menit
 const AUTOGEMPA_STALE_MS = 15 * 60 * 1000;
 const MAX_CAP_DETAIL_FETCHES = 4;
+const MAX_MAP_CAP_ALERTS = 18;
+const MAX_POLYGONS_PER_ALERT = 25;
+const MAX_VERTICES_PER_POLYGON = 64;
 
 // Parser XML anti-XXE (Ketentuan Teknis 7.1)
 const bmkgXmlParser = new XMLParser({
@@ -40,6 +47,69 @@ const cuacaQuerySchema = z
     provinsi: z.string().trim().min(2).max(80).optional(),
   })
   .strict();
+
+const petaCuacaQuerySchema = z
+  .object({
+    provinsi: z.string().trim().min(2).max(80).optional(),
+  })
+  .strict();
+
+function downsampleRing(
+  ring: Array<[number, number]>,
+  maxVertices: number,
+): Array<[number, number]> {
+  if (ring.length <= maxVertices) return ring;
+  const open =
+    ring[0]![0] === ring[ring.length - 1]![0] &&
+    ring[0]![1] === ring[ring.length - 1]![1]
+      ? ring.slice(0, -1)
+      : ring;
+  const keepCount = Math.max(3, maxVertices - 1);
+  const step = open.length / keepCount;
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i < keepCount; i++) {
+    const idx = Math.min(open.length - 1, Math.floor(i * step));
+    out.push(open[idx]!);
+  }
+  out.push([out[0]![0], out[0]![1]]);
+  return out;
+}
+
+export function parseBmkgCapPolygon(rawPolygon: string): GeoJsonPolygon | null {
+  const rawPairs = rawPolygon.trim().split(/\s+/);
+  const coords: Array<[number, number]> = [];
+
+  for (const pair of rawPairs) {
+    const parts = pair.split(",");
+    if (parts.length !== 2) continue;
+    const lat = Number(parts[0]);
+    const lng = Number(parts[1]);
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -11.5 ||
+      lat > 6.5 ||
+      lng < 94.5 ||
+      lng > 141.5
+    ) {
+      continue;
+    }
+    coords.push([Number(lng.toFixed(4)), Number(lat.toFixed(4))]);
+  }
+
+  if (coords.length < 3) return null;
+  const first = coords[0]!;
+  const last = coords[coords.length - 1]!;
+  if (first[0] !== last[0] || first[1] !== last[1]) {
+    coords.push([first[0], first[1]]);
+  }
+  if (coords.length < 4) return null;
+
+  return {
+    type: "Polygon",
+    coordinates: [downsampleRing(coords, MAX_VERTICES_PER_POLYGON)],
+  };
+}
 
 function isValidBmkgHttpsUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -211,7 +281,7 @@ export function parseBmkgNowcastRss(xml: string): ParsedRssFeed {
 export function parseBmkgCapAlert(
   xml: string,
   fallbackLink: string | null,
-): { item: PeringatanCuacaItem; sentIso: string | null } | null {
+): { item: PeringatanCuacaItem; poligon: GeoJsonPolygon[]; sentIso: string | null } | null {
   const doc = bmkgXmlParser.parse(xml) as {
     alert?: Record<string, unknown>;
   };
@@ -234,12 +304,20 @@ export function parseBmkgCapAlert(
 
   const areas = asArray(info.area as Record<string, unknown> | Record<string, unknown>[]);
   const wilayahSet = new Set<string>();
+  const poligon: GeoJsonPolygon[] = [];
   for (const a of areas) {
     const desc = stripHtmlAndNormalizePlainText(String(a?.areaDesc ?? ""));
-    if (!desc) continue;
-    for (const part of desc.split(/[,;]+/)) {
-      const clean = part.trim();
-      if (clean) wilayahSet.add(clean);
+    if (desc) {
+      for (const part of desc.split(/[,;]+/)) {
+        const clean = part.trim();
+        if (clean) wilayahSet.add(clean);
+      }
+    }
+    const rawPolys = asArray(a?.polygon as string | string[] | undefined);
+    for (const rawPoly of rawPolys) {
+      if (poligon.length >= MAX_POLYGONS_PER_ALERT) break;
+      const parsedPoly = parseBmkgCapPolygon(String(rawPoly ?? ""));
+      if (parsedPoly) poligon.push(parsedPoly);
     }
   }
   const wilayah = Array.from(wilayahSet);
@@ -251,6 +329,7 @@ export function parseBmkgCapAlert(
 
   return {
     sentIso,
+    poligon,
     item: {
       id: identifier || `${event}-${sentIso ?? "bmkg"}`,
       judul: headline || event || "Peringatan Dini Cuaca BMKG",
@@ -336,7 +415,8 @@ const MOCK_BMKG_CAP_ALERT = `<?xml version="1.0" encoding="UTF-8"?>
     <description>Hujan sedang hingga lebat disertai petir berpotensi terjadi di sebagian wilayah DI Yogyakarta, khususnya Sleman dan Kulon Progo.</description>
     <web>https://www.bmkg.go.id/cuaca/peringatan-dini-cuaca</web>
     <area>
-      <areaDesc>Sleman, Kulon Progo</areaDesc>
+      <areaDesc>DI Yogyakarta</areaDesc>
+      <polygon>-7.6000,110.3000 -7.6000,110.5000 -7.8000,110.5000 -7.8000,110.3000 -7.6000,110.3000</polygon>
     </area>
   </info>
 </alert>`;
@@ -603,6 +683,156 @@ export function registerBmkgRoutes(
     };
 
     const response: ResponsBmkg<PeringatanCuacaBmkgData> = { data, meta };
+    return reply
+      .header("Cache-Control", "public, max-age=180")
+      .status(200)
+      .send(response);
+  });
+
+  // 1b. GET /api/bmkg/peringatan-cuaca/peta (?provinsi=)
+  // Poligon resmi CAP v1.2 (<area><polygon>) untuk overlay lapisan hujan di Peta Risiko (atribusi terpisah "BMKG")
+  interface CachedMapSnapshot {
+    items: PetaPeringatanCuacaBmkgItem[];
+    latestSentIso: string | null;
+    fetchedAtMs: number;
+    stale: boolean;
+  }
+  let mapSnapshotCache: CachedMapSnapshot | null = null;
+  let mapSnapshotInFlight: Promise<CachedMapSnapshot> | null = null;
+
+  async function getMapSnapshot(): Promise<CachedMapSnapshot> {
+    const now = Date.now();
+    if (!useMock && mapSnapshotCache && now - mapSnapshotCache.fetchedAtMs < NOWCAST_MAP_TTL_MS) {
+      return mapSnapshotCache;
+    }
+    if (mapSnapshotInFlight) return mapSnapshotInFlight;
+
+    mapSnapshotInFlight = (async (): Promise<CachedMapSnapshot> => {
+      try {
+        const rssRes = await fetchCachedText(
+          "bmkg:nowcast:rss",
+          service.appConfig.bmkgNowcastRssUrl,
+          NOWCAST_RSS_TTL_MS,
+          NOWCAST_STALE_MS,
+          MOCK_BMKG_NOWCAST_RSS,
+        );
+        const rss = parseBmkgNowcastRss(rssRes.text);
+        const candidates = rss.items
+          .filter((it) => Boolean(it.link))
+          .slice(0, MAX_MAP_CAP_ALERTS);
+
+        const nowMs = Date.now();
+        const items: PetaPeringatanCuacaBmkgItem[] = [];
+        let latestSentIso: string | null = rss.lastBuildDateIso;
+        let anyStale = rssRes.stale;
+
+        // Tarik detail CAP secara sopan (konkurensi 3, jeda 80 ms, berbagi cache 5 mnt)
+        let cursor = 0;
+        const worker = async (): Promise<void> => {
+          while (cursor < candidates.length) {
+            const idx = cursor++;
+            const rssItem = candidates[idx]!;
+            if (!rssItem.link) continue;
+            if (!useMock && idx > 0) {
+              await new Promise((r) => setTimeout(r, 80));
+            }
+            try {
+              const capRes = await fetchCachedText(
+                `bmkg:nowcast:cap:${rssItem.link}`,
+                rssItem.link,
+                NOWCAST_DETAIL_TTL_MS,
+                NOWCAST_STALE_MS,
+                MOCK_BMKG_CAP_ALERT,
+              );
+              if (capRes.stale) anyStale = true;
+              const parsed = parseBmkgCapAlert(capRes.text, rssItem.link);
+              if (!parsed || parsed.poligon.length === 0) continue;
+
+              if (!useMock && parsed.item.berlakuSampai) {
+                const expMs = Date.parse(parsed.item.berlakuSampai);
+                if (!Number.isNaN(expMs) && expMs < nowMs) continue;
+              }
+
+              if (
+                parsed.sentIso &&
+                (!latestSentIso || Date.parse(parsed.sentIso) > Date.parse(latestSentIso))
+              ) {
+                latestSentIso = parsed.sentIso;
+              }
+              items.push({
+                ...parsed.item,
+                poligon: parsed.poligon,
+              });
+            } catch {
+              // Lewati 1 berkas CAP yang gagal agar lapisan peta tetap tampil
+            }
+          }
+        };
+
+        await Promise.all(
+          Array.from({ length: Math.min(3, candidates.length) }, () => worker()),
+        );
+
+        const snap: CachedMapSnapshot = {
+          items,
+          latestSentIso,
+          fetchedAtMs: rssRes.fetchedAtMs,
+          stale: anyStale,
+        };
+        if (!useMock) {
+          mapSnapshotCache = snap;
+        }
+        return snap;
+      } catch (err) {
+        if (mapSnapshotCache) {
+          return { ...mapSnapshotCache, stale: true };
+        }
+        throw err;
+      } finally {
+        mapSnapshotInFlight = null;
+      }
+    })();
+
+    return mapSnapshotInFlight;
+  }
+
+  app.get("/api/bmkg/peringatan-cuaca/peta", async (req, reply) => {
+    const parsed = petaCuacaQuerySchema.safeParse(req.query ?? {});
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        "MASUKAN_TIDAK_SAH",
+        "Parameter provinsi peta cuaca BMKG tidak sah.",
+      );
+    }
+
+    const snap = await getMapSnapshot();
+    const provAliases = parsed.data.provinsi
+      ? expandProvinceAliases(parsed.data.provinsi)
+      : [];
+
+    const filtered =
+      provAliases.length > 0
+        ? snap.items.filter((it) => {
+            const hay = `${it.judul} ${it.wilayah.join(", ")}`;
+            return provAliases.some((a) => textMentionsToken(hay, a));
+          })
+        : snap.items;
+
+    const meta: MetaBmkg = {
+      sumber: SUMBER_BMKG,
+      diperbaruiSumber: snap.latestSentIso,
+      diambil: toWibIso(new Date(snap.fetchedAtMs)),
+      basi: snap.stale,
+      tautanSumber: "https://www.bmkg.go.id",
+    };
+
+    const data: PetaPeringatanCuacaBmkgData = {
+      totalAktif: filtered.length,
+      peringatan: filtered,
+    };
+
+    const response: ResponsBmkg<PetaPeringatanCuacaBmkgData> = { data, meta };
     return reply
       .header("Cache-Control", "public, max-age=180")
       .status(200)
